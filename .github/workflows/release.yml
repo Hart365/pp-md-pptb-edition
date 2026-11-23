@@ -9,7 +9,7 @@ on:
       release_tag:
         description: Existing tag to build and publish assets for
         required: true
-        default: v1.2.2
+        default: v1.2.3
 
 permissions:
   contents: write
@@ -30,7 +30,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies

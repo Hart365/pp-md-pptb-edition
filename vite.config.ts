@@ -236,6 +236,8 @@ export default defineConfig(({ command, mode }) => {
 
   return {
     plugins: [react(), fixHtmlForPptb()],
+    // Embed classic workers in the entry bundle; PPTB cannot resolve extra script chunks.
+    worker: { format: 'iife' },
     base: './',
     // The build is a classic IIFE script where `import.meta` is a syntax error,
     // so polyfill the properties dependencies use (Mermaid, langium, etc.).

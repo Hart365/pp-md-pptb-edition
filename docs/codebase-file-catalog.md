@@ -48,16 +48,23 @@ The current manifest uses `index.html` as the entry point and packages `dist`, `
 | `src/dataverse/entityCollector.ts` | Selected-table metadata collection. |
 | `src/dataverse/componentCollectors.ts` | Solution component artefact collectors. |
 | `src/dataverse/dependencyCollector.ts` | Component dependency and missing-dependency collection. |
+| `src/dataverse/solutionBatch.ts` | Shared bounded Dataverse query batching. |
+| `src/dataverse/relationshipMetadata.ts` | Relationship metadata lookup and normalisation helpers. |
 | `src/dataverse/environmentCollector.ts` | Environment Appendix collection (Dataverse and optional Power Platform API). |
 | `src/dataverse/componentTypes.ts` | Shared public solution-component type labels; extended types use connected metadata. |
 | `src/types/solution.ts` | Parsed solution and artefact type definitions. |
-| `src/generator/markdownGenerator.ts` | Single/consolidated Markdown generation, section output, and diagrams; re-exports consolidation and splitting helpers. |
+| `src/generator/markdownGenerator.ts` | Solution Markdown generation, section output, and re-exports for consolidation and document splitting. |
+| `src/generator/documentGeneration.ts` | Cross-solution preparation, per-solution document generation, and final combined/report output. |
 | `src/generator/markdownFormatting.ts` | Shared Markdown escaping, heading, anchor, and sorting helpers. |
 | `src/generator/solutionConsolidator.ts` | Multi-solution merge and peer gap-fill logic. |
 | `src/generator/documentSplitter.ts` | Category splitting, diagram extraction, and Back to Top links. |
 | `src/generator/diagnosticsGenerator.ts` | Standalone parse warnings, collection errors, and issues; excluded from solution documentation. |
 | `src/generator/diagnosticsGenerator.test.ts` | Diagnostic separation, deduplication, and safe output regression tests. |
 | `src/generator/sections/environmentAppendixSection.ts` | Environment Appendix Markdown rendering. |
+| `src/generator/dependencyAnalysis.ts` | Declared dependency classification and selected/environment provider analysis. |
+| `src/generator/installationAnalysis.ts`, `installationGraph.ts` | Sequential installation plan, blocker/cycle evidence, and derived readiness layers. |
+| `src/generator/localDocumentation.ts` | Installation guide and dependency report Markdown rendering. |
+| `src/generator/solutionDiagrams.ts`, `installationDiagrams.ts`, `flowchartDiagram.ts` | Solution and installation-guide diagrams with bounded flowchart rendering. |
 | `src/utils/lruCache.ts` | Bounded least-recently-used cache used for Mermaid SVG output. |
 | `src/utils/environmentAppendix.ts` | Shared alphabetical appendix ordering and available/unavailable count formatting. |
 | `src/utils/ukEnglish.ts` | UK English display labels and readable API parameter names; technical identifiers and source values remain unchanged. |
@@ -71,6 +78,19 @@ The current manifest uses `index.html` as the entry point and packages `dist`, `
 | `src/api/documentRendering.tsx` | Markdown sanitisation/rendering, standalone HTML, and diagram rasterisation helpers. |
 | `src/api/pdfExporter.ts` | Searchable text-based PDF generation from Markdown. |
 | `src/api/excelExporter.ts` | Styled workbook generation from normalised solution data. |
+| `src/api/excelPackage.ts` | OOXML packaging for native Excel Tables, charts, frozen panes, and workbook relationships. |
+
+### Background Processing
+
+| Path | Responsibility |
+|---|---|
+| `src/workers/processingProtocol.ts` | Typed task and response contracts across the worker boundary. |
+| `src/workers/processing.worker.ts` | Inline worker entry point for parsing and document-generation tasks. |
+| `src/workers/processingPool.ts` | Two-worker concurrency limit, pending-task queue, and cancellation cleanup. |
+| `src/workers/processingRunner.ts` | Worker transport fallback and staged local compatibility mode. |
+| `src/workers/processingTasks.ts` | Task dispatch to parser and generation modules. |
+| `src/workers/solutionProcessing.ts` | Ordered parse and document-generation orchestration. |
+| `src/workers/solutionProcessing.test.ts` | Worker, fallback, cancellation, and result-order regression tests. |
 
 ### UI components and assets
 
@@ -90,7 +110,7 @@ The current manifest uses `index.html` as the entry point and packages `dist`, `
 
 ### Tests
 
-Focused unit tests are colocated with tested modules. Current test coverage includes the parser, connected collector, generator, dependency reporting, PDF and Excel exporters, viewer helpers, host API adapters, and update-check behaviour.
+Focused unit tests are colocated with tested modules. Coverage includes the parser, connected collectors, worker processing, dependency and installation analysis, diagrams, PDF and Excel packaging, viewer helpers, host API adapters, and update-check behaviour.
 
 ## Build and Validation Scripts
 
@@ -117,7 +137,7 @@ The standard checks are defined in `package.json`. See [the codebase guide](code
 | `docs/high-level-design.md` | Current runtime architecture and system boundaries. |
 | `docs/low-level-design.md` | Module responsibilities and implementation behaviour. |
 | `docs/codebase-guide.md` | Developer orientation and operational workflow. |
-| `docs/research/` | Dataverse retrieval and PPTB platform references, plus the solution component type map. |
+| `docs/research/` | Dataverse retrieval and PPTB platform references, Mermaid diagram research, and the solution component type map. |
 
 ## Key Functions
 
@@ -126,7 +146,10 @@ The standard checks are defined in `package.json`. See [the codebase guide](code
 | `src/parser/solutionParser.ts` | `parseSolutionZip` | Parse an exported solution archive into the normalised solution model. |
 | `src/dataverse/solutionService.ts` | `listDataverseSolutions`, `buildParsedSolutionFromDataverse` | Find solutions and build normalised data from the active connection. |
 | `src/generator/markdownGenerator.ts` | `generateMarkdown`, `generateConsolidatedMarkdown`, `consolidateSolutions` | Create individual or consolidated documentation from model data. |
-| `src/generator/missingDependencies.ts` | Dependency-report helpers | Build optional import-prerequisite information and output. |
-| `src/App.tsx` | `buildConsolidatedResult` | Prepare the consolidated result for display and export. |
+| `src/generator/documentGeneration.ts` | `prepareDocuments`, `generateSolutionDocument`, `finishDocuments`, `buildConsolidatedResult` | Prepare enrichment and assemble individual, consolidated, and report results. |
+| `src/generator/missingDependencies.ts` | `collectMissingDependencies`, `dependenciesForTable` | Normalise declared prerequisites and select table-specific dependency rows. |
+| `src/generator/dependencyAnalysis.ts` | `analyzeDependencies` | Classify declared prerequisites and locate selected or environment providers. |
+| `src/generator/installationAnalysis.ts` | `analyzeInstallation` | Calculate selected-solution installation order and blockers. |
+| `src/workers/solutionProcessing.ts` | `parseSolutionsInWorkers`, `generateDocumentsInWorkers` | Run bounded parsing and document-generation tasks with ordered results. |
 | `src/api/pdfExporter.ts` | `createRenderedDocumentationPdf` | Create a PDF from Markdown content. |
 | `src/api/excelExporter.ts` | `createSolutionWorkbook` | Create a styled Excel workbook from solution data. |

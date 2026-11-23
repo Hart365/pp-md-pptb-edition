@@ -215,6 +215,8 @@ export interface EntityAttribute extends NamedItem {
  * Relationship between two Dataverse tables.
  */
 export interface EntityRelationship {
+  /** Dataverse relationship MetadataId (connected collection), used to match import prerequisites by ID. */
+  metadataId?: string;
   /** Schema name of the relationship */
   name: string;
   /** Relationship cardinality */
@@ -243,6 +245,8 @@ export interface EntityRelationship {
 export interface EntityDefinition extends NamedItem {
   /** Logical name (e.g. account, new_widget) */
   logicalName: string;
+  /** Dataverse table MetadataId (connected collection) */
+  metadataId?: string;
   /** Object Type Code */
   objectTypeCode?: number;
   /** Whether the entity is custom */
@@ -624,6 +628,8 @@ export interface EmailTemplateDefinition extends NamedItem {
   templateType?: string;
   /** LCID language code */
   languageCode?: string;
+  /** Dataverse columns referenced by supported template placeholders. */
+  referencedFields?: Array<{ entityLogicalName: string; attributeLogicalName: string }>;
 }
 
 // ---------------------------------------------------------------------------
@@ -734,9 +740,46 @@ export interface DataverseDependencyEdge {
 export interface MissingDependency extends DataverseDependencyEdge {
   tableLogicalNames: string[];
   requiredParent?: string;
+  requiredParentDisplayName?: string;
+  requiredParentId?: string;
+  /** All tables linked by a required relationship (either may include it via all-subcomponents membership). */
+  requiredRelatedTables?: string[];
+  requiredDisplayName?: string;
+  requiredSchemaName?: string;
+  requiredComponentType?: number;
+  dependentDisplayName?: string;
   dependentId?: string;
   requiredId?: string;
+  requiredKeys?: string[];
+  requiredPackages?: Array<{ appName: string; version?: string; anchor?: string }>;
+  requiredSolution?: string;
   solutionUniqueName?: string;
+  /** Source-environment membership only; not proof of availability in the import target. */
+  environmentSolutions?: {
+    status: 'complete' | 'partial' | 'unavailable' | 'unsupported';
+    solutions: Array<{
+      solutionId: string;
+      uniqueName: string;
+      displayName?: string;
+      version?: string;
+      isManaged?: boolean;
+      tableShellOnly?: boolean;
+      /** Membership inferred from a table explicitly including all its subcomponents. */
+      viaTableId?: string;
+      /** Logical name of the table used for an inferred membership, when resolved. */
+      viaTableName?: string;
+    }>;
+  };
+}
+
+/** Root component identity and inclusion behaviour declared by solution.xml. */
+export interface ManifestComponent {
+  componentType: number;
+  componentTypeName: string;
+  objectId?: string;
+  name: string;
+  entityLogicalName?: string;
+  rootComponentBehavior?: number;
 }
 
 /**
@@ -884,10 +927,23 @@ export interface SolutionMetadata {
   publisherName: string;
   /** Publisher unique name */
   publisherUniqueName?: string;
+  publisherPrefix?: string;
+  solutionPrefix?: string;
   /** Description */
   description?: string;
   /** Managed/Unmanaged flag */
   isManaged: boolean;
+  /** Explicit solution-level import prerequisites declared in solution.xml. */
+  dependencies?: SolutionDependency[];
+}
+
+export interface SolutionDependency {
+  solutionName: string;
+  displayName?: string;
+  version?: string;
+  versionSource?: 'minimum' | 'exported';
+  isInternal?: boolean;
+  dependentComponentInfo?: string;
 }
 
 /** A solution-scoped configuration or column component with collected, display-safe metadata. */
@@ -920,6 +976,12 @@ export interface ParsedSolution {
   missingDependencies?: MissingDependency[];
   /** An explicit collection failure; do not present an empty dependency list as success. */
   missingDependenciesError?: string;
+  /** Component GUIDs defined by this source ZIP or collected solution. */
+  ownedComponentIds?: string[];
+  /** Authoritative connected membership, kept separate from environment-expanded documentation metadata. */
+  componentInventory?: Array<{ componentType: number; objectId: string; rootComponentBehavior?: number }>;
+  /** Root component declarations from solution.xml, including shell-table behaviour. */
+  manifestComponents?: ManifestComponent[];
   /** Source solution names represented by a consolidated report. */
   dependencySolutionUniqueNames?: string[];
   /** Collection policy used when the solution was read. */

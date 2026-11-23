@@ -323,7 +323,8 @@ export function fillSolutionGapsFromPeerSolutions(
     reports,
     dashboards,
     pluginAssemblies,
-    warnings: uniqueStrings([...(target.warnings ?? []), ...(merged.warnings ?? [])]),
+    // Diagnostics stay per solution; peer warnings belong to the peer's own report.
+    warnings: target.warnings ?? [],
     dataverseInsights: target.dataverseInsights ?? merged.dataverseInsights,
   };
 }

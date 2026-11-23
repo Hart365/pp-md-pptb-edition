@@ -6,7 +6,9 @@
 import type {
   EmailTemplateDefinition,
   EntityDefinition,
+  EntityRelationship,
   OptionSetDefinition,
+  ParsedSolution,
   DocumentedSolutionComponent,
   UnresolvedSolutionComponent,
 } from '../types/solution';
@@ -15,9 +17,10 @@ import { solutionComponentTypeName } from './componentTypes';
 import {
   asArray, asNumber, asOptionalBoolean, asString, buildInConditions, escapeXml,
   fetchXmlQuery, firstNonEmptyString, getLabel, isCollectionCancelledError, isRecord, queryDataverse, queryMetadataCollection,
-  readMetadataRecord, referenceId, warningMessage,
+  readMetadataRecord, referenceId, runDataverseRequest, waitForDataverseOperations, warningMessage,
 } from './dataverseClient';
 import { ENTITY_METADATA_CONCURRENCY, buildEntityDefinition, optionLabel } from './entityCollector';
+import { queryRelationshipDefinitions } from './relationshipMetadata';
 import { toUkEnglish } from '../utils/ukEnglish';
 
 export const DOCUMENTED_COMPONENT_TYPES = new Set([1, 20, 24, 26, 29, 31, 60, 61, 70, 80, 90, 91, 92, 300, 371, 372, 380, 381, 10039]);
@@ -34,6 +37,28 @@ export interface ComponentRecordDescriptor {
 }
 
 export const CONFIGURATION_COMPONENTS: Record<number, ComponentRecordDescriptor> = {
+  22: {
+    logicalName: 'displaystring', idAttribute: 'displaystringid', nameAttribute: 'customdisplaystring',
+    typeName: 'Display String', alternateIdAttributes: ['displaystringidunique'],
+    fields: [
+      { name: 'displaystringkey', label: 'Display String Key' },
+      { name: 'customdisplaystring', label: 'Custom Display String' },
+      { name: 'customcomment', label: 'Comment' },
+      { name: 'languagecode', label: 'Language Code' },
+    ],
+  },
+  59: {
+    logicalName: 'savedqueryvisualization', idAttribute: 'savedqueryvisualizationid', nameAttribute: 'name',
+    typeName: 'Saved Query Visualisation',
+    fields: [
+      { name: 'name', label: 'Name' },
+      { name: 'description', label: 'Description' },
+      { name: 'primaryentitytypecode', label: 'Primary Table' },
+      { name: 'charttype', label: 'Chart Type' },
+      { name: 'type', label: 'Visualisation Type' },
+      { name: 'isdefault', label: 'Default' },
+    ],
+  },
   62: {
     logicalName: 'sitemap', idAttribute: 'sitemapid', nameAttribute: 'sitemapname', typeName: 'Site Map',
     alternateIdAttributes: ['sitemapidunique'], unpublishedEntitySet: 'sitemaps',
@@ -104,6 +129,21 @@ export function componentPropertyValue(value: unknown, formatted: unknown): stri
 }
 
 const UNPUBLISHED_ID_BATCH_SIZE = 20;
+const RELATIONSHIP_LOOKUP_BATCH_SIZE = 20;
+
+function relationshipProperties(relationship: EntityRelationship): Array<{ name: string; value: string }> {
+  const manyToMany = relationship.type === 'ManyToMany';
+  return [
+    { name: 'Relationship Type', value: manyToMany ? 'Many-to-Many' : 'One-to-Many' },
+    { name: manyToMany ? 'First Table' : 'Primary (Referenced) Table', value: relationship.referencedEntity },
+    { name: manyToMany ? 'Second Table' : 'Related (Referencing) Table', value: relationship.referencingEntity },
+    ...(relationship.referencingAttribute ? [{ name: 'Lookup Column', value: relationship.referencingAttribute }] : []),
+    ...(relationship.relationshipDescription ? [{ name: 'Intersect Table', value: relationship.relationshipDescription }] : []),
+    ...(relationship.cascadeDelete ? [{ name: 'Cascade Delete', value: relationship.cascadeDelete }] : []),
+    ...(relationship.cascadeAssign ? [{ name: 'Cascade Assign', value: relationship.cascadeAssign }] : []),
+    ...(relationship.cascadeReparent ? [{ name: 'Cascade Reparent', value: relationship.cascadeReparent }] : []),
+  ].filter((property) => property.value);
+}
 
 /**
  * Reads unpublished (saved but not yet published) rows. Standard queries return published rows
@@ -135,9 +175,9 @@ export async function readComponentRecords(
   let fields = descriptor.fields;
   let uniqueIdAttributes: string[] = descriptor.alternateIdAttributes ?? [];
   if (!fields) {
-    const attributes = (await window.dataverseAPI.getEntityRelatedMetadata(descriptor.logicalName, 'Attributes', [
+    const attributes = (await runDataverseRequest(() => window.dataverseAPI.getEntityRelatedMetadata(descriptor.logicalName, 'Attributes', [
       'LogicalName', 'DisplayName', 'AttributeType', 'IsSecured', 'IsValidForRead',
-    ])).value;
+    ]))).value;
     const safeNames = new Set([
       descriptor.nameAttribute, 'name', 'displayname', 'description', 'uniquename', 'schemaname',
       'parententitylogicalname', 'entitylogicalname', 'entityname', 'attributelogicalname', 'attributename',
@@ -257,25 +297,29 @@ export async function fetchSolutionComponentDetails(
   unmappedComponents: UnresolvedSolutionComponent[];
   columnEntities: EntityDefinition[];
   selectedColumnIds: Set<string>;
+  componentInventory: NonNullable<ParsedSolution['componentInventory']>;
 }> {
   const rows = await fetchXmlQuery(`
     <fetch>
       <entity name="solutioncomponent">
         <attribute name="objectid" />
         <attribute name="componenttype" />
+        <attribute name="rootcomponentbehavior" />
         <filter>
           <condition attribute="solutionid" operator="eq" value="${escapeXml(solutionId)}" />
         </filter>
       </entity>
     </fetch>
   `);
-  const inventory = rows.flatMap((row) => {
+  const componentInventory = rows.flatMap((row) => {
     const componentType = asNumber(row.componenttype, -1);
     const objectId = referenceId(row.objectid);
-    return componentType >= 0 && objectId && !DOCUMENTED_COMPONENT_TYPES.has(componentType)
-      ? [{ componentType, objectId }]
+    const rootComponentBehavior = asNumber(row.rootcomponentbehavior, -1);
+    return Number.isInteger(componentType) && componentType >= 0 && objectId
+      ? [{ componentType, objectId, ...(rootComponentBehavior >= 0 ? { rootComponentBehavior } : {}) }]
       : [];
   });
+  const inventory = componentInventory.filter(({ componentType }) => !DOCUMENTED_COMPONENT_TYPES.has(componentType));
   const components = [...new Map(inventory.map((item) => [`${item.componentType}|${item.objectId}`, item])).values()];
   const optionSets: OptionSetDefinition[] = [];
   const emailTemplates: EmailTemplateDefinition[] = [];
@@ -391,9 +435,67 @@ export async function fetchSolutionComponentDetails(
   };
   const individualComponents = components.filter((item) => item.componentType === 9 || item.componentType === 2);
   for (let index = 0; index < individualComponents.length; index += ENTITY_METADATA_CONCURRENCY) {
-    await Promise.all(individualComponents.slice(index, index + ENTITY_METADATA_CONCURRENCY).map(collectIndividual));
+    await waitForDataverseOperations(individualComponents.slice(index, index + ENTITY_METADATA_CONCURRENCY).map(collectIndividual));
   }
-  for (const type of [...new Set(components.filter((item) => ![2, 9].includes(item.componentType)).map((item) => item.componentType))]) {
+  const relationshipComponents = components.filter((item) => item.componentType === 10);
+  if (relationshipComponents.length > 0) {
+    const documentedTables = new Set([...entities, ...columnEntities].map((entity) => entity.logicalName.toLowerCase()));
+    const relationships = new Map<string, EntityRelationship>();
+    const tableRelationshipIds = new Set<string>();
+    for (const entity of entities) {
+      for (const relationship of entity.relationships) {
+        if (relationship.metadataId) {
+          const id = referenceId(relationship.metadataId);
+          relationships.set(id, relationship);
+          tableRelationshipIds.add(id);
+        }
+      }
+    }
+    const lookupErrors = new Map<string, unknown>();
+    const unknownIds = relationshipComponents.map((item) => item.objectId).filter((id) => !relationships.has(id));
+    for (let index = 0; index < unknownIds.length; index += RELATIONSHIP_LOOKUP_BATCH_SIZE) {
+      const batch = unknownIds.slice(index, index + RELATIONSHIP_LOOKUP_BATCH_SIZE);
+      try {
+        (await queryRelationshipDefinitions(batch)).forEach((relationship) => {
+          if (relationship?.metadataId) relationships.set(referenceId(relationship.metadataId), relationship);
+        });
+      } catch (error) {
+        if (isCollectionCancelledError(error)) throw error;
+        if (batch.length === 1) {
+          lookupErrors.set(batch[0], error);
+          continue;
+        }
+        for (let offset = 0; offset < batch.length; offset += ENTITY_METADATA_CONCURRENCY) {
+          await waitForDataverseOperations(batch.slice(offset, offset + ENTITY_METADATA_CONCURRENCY).map(async (id) => {
+            try {
+              const [relationship] = await queryRelationshipDefinitions([id]);
+              if (!relationship) throw new Error('Dataverse did not return the relationship metadata.');
+              relationships.set(id, relationship);
+            } catch (individualError) {
+              if (isCollectionCancelledError(individualError)) throw individualError;
+              lookupErrors.set(id, individualError);
+            }
+          }));
+        }
+      }
+    }
+    for (const component of relationshipComponents) {
+      const relationship = relationships.get(component.objectId);
+      if (!relationship) {
+        fail(component, lookupErrors.get(component.objectId) ?? new Error('Dataverse did not return metadata for this relationship ID.'));
+        continue;
+      }
+      if (tableRelationshipIds.has(component.objectId)
+        && documentedTables.has(relationship.referencedEntity.toLowerCase())
+        && documentedTables.has(relationship.referencingEntity.toLowerCase())) continue;
+      solutionComponents.push({
+        ...component, componentTypeName: 'Entity Relationship', name: relationship.name,
+        entityLogicalName: relationship.referencingEntity || undefined,
+        properties: relationshipProperties(relationship),
+      });
+    }
+  }
+  for (const type of [...new Set(components.filter((item) => ![2, 9, 10].includes(item.componentType)).map((item) => item.componentType))]) {
     const group = components.filter((item) => item.componentType === type);
     if (type === 36) {
       try {
@@ -414,5 +516,8 @@ export async function fetchSolutionComponentDetails(
       group.forEach((component) => fail(component, error));
     }
   }
-  return { optionSets, emailTemplates, solutionComponents, unmappedComponents, columnEntities, selectedColumnIds };
+  return {
+    optionSets, emailTemplates, solutionComponents, unmappedComponents, columnEntities, selectedColumnIds,
+    componentInventory,
+  };
 }

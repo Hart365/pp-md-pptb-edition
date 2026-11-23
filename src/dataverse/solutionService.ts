@@ -39,7 +39,7 @@ import {
 import {
   asBoolean, asNumber, asString, buildInConditions, escapeXml,
   fetchXmlQuery, fetchXmlQueryForIds, firstNonEmptyString, isCollectionCancelledError, queryDataverse, queryDataverseWithFallback, referenceId,
-  solutionComponentLink, throwIfDataverseCollectionCancelled, warningMessage,
+  runDataverseRequest, solutionComponentLink, throwIfDataverseCollectionCancelled, waitForDataverseOperations, warningMessage,
 } from './dataverseClient';
 import { fetchSolutionComponentDetails } from './componentCollectors';
 import { ENTITY_METADATA_CONCURRENCY, buildEntityDefinition, getEntityLogicalNamesForSolution } from './entityCollector';
@@ -524,7 +524,7 @@ async function fetchApps(solutionId: string, warnings: string[]): Promise<AppDef
         ));
 
         if (entityMetadataIds.length > 0) {
-          const entityMetadataRows = await window.dataverseAPI.getAllEntitiesMetadata(['MetadataId', 'LogicalName']);
+          const entityMetadataRows = await runDataverseRequest(() => window.dataverseAPI.getAllEntitiesMetadata(['MetadataId', 'LogicalName']));
           const metadataIdToLogicalName = new Map(
             entityMetadataRows.value.map((entity) => [asString(entity.MetadataId), asString(entity.LogicalName)]),
           );
@@ -1065,7 +1065,7 @@ export async function fetchModernDataverseArtifacts(
   customApis: CustomAPIDefinition[];
   offlineProfiles: OfflineProfileDefinition[];
 }> {
-  const [agents, aiModels, desktopFlows, dataflows, customApiRows, offlineProfiles] = await Promise.all([
+  const [agents, aiModels, desktopFlows, dataflows, customApiRows, offlineProfiles] = await waitForDataverseOperations([
     queryDataverseWithFallback([
       `botcomponents?$select=botcomponentid,name,description,botcomponenttype,language&$filter=${encodeURIComponent(`_solutionid_value eq ${solutionId}`)}`,
       `botcomponents?$select=botcomponentid,name,description,language&$filter=${encodeURIComponent(`_solutionid_value eq ${solutionId}`)}`,
@@ -1171,12 +1171,12 @@ export async function buildParsedSolutionFromDataverse(
       }
     },
   );
-  await Promise.all(entityWorkers);
+  await waitForDataverseOperations(entityWorkers);
   throwIfDataverseCollectionCancelled();
   const entities = entityResults.filter((entity): entity is EntityDefinition => entity !== undefined);
 
   update('Reading solution components...', 45);
-  const [forms, views, processes, customApis, apps, webResources, securityRoles, fieldSecurityProfiles, connectionReferences, environmentVariables, reports, dashboards, pluginAssemblies, modernArtifacts, additionalComponents] = await Promise.all([
+  const [forms, views, processes, customApis, apps, webResources, securityRoles, fieldSecurityProfiles, connectionReferences, environmentVariables, reports, dashboards, pluginAssemblies, modernArtifacts, additionalComponents] = await waitForDataverseOperations([
     fetchForms(solutionId).catch((error) => {
       warnings.push(warningMessage('Forms could not be read', error));
       return [];
@@ -1208,7 +1208,7 @@ export async function buildParsedSolutionFromDataverse(
     fetchModernDataverseArtifacts(solutionId, warnings),
     fetchSolutionComponentDetails(solutionId, entities, warnings).catch((error) => {
       warnings.push(warningMessage('Additional solution component inventory could not be read', error));
-      return { optionSets: [], emailTemplates: [], solutionComponents: [], unmappedComponents: [], columnEntities: [], selectedColumnIds: new Set<string>() };
+      return { optionSets: [], emailTemplates: [], solutionComponents: [], unmappedComponents: [], columnEntities: [], selectedColumnIds: new Set<string>(), componentInventory: [] };
     }),
   ]);
   // Collectors convert failures into warnings, so surface cancellation explicitly here.
@@ -1249,6 +1249,8 @@ export async function buildParsedSolutionFromDataverse(
     collectionPolicy,
     unmappedComponents: additionalComponents.unmappedComponents,
     solutionComponents: additionalComponents.solutionComponents,
+    componentInventory: additionalComponents.componentInventory,
+    ownedComponentIds: [...new Set(additionalComponents.componentInventory.map((component) => component.objectId))],
     metadata,
     entities: scopedEntities,
     optionSets: additionalComponents.optionSets,

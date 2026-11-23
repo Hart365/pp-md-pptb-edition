@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ParsedSolution } from '../types/solution';
 import { generateDiagnosticsMarkdown } from './diagnosticsGenerator';
-import { generateConsolidatedMarkdown, generateMarkdown, splitMarkdownByCategory } from './markdownGenerator';
+import { fillSolutionGapsFromPeerSolutions, generateConsolidatedMarkdown, generateMarkdown, splitMarkdownByCategory } from './markdownGenerator';
 
 const solution: ParsedSolution = {
   metadata: { uniqueName: 'sample', displayName: 'Sample', version: '1', publisherName: 'Test', isManaged: false },
@@ -48,5 +48,18 @@ describe('standalone diagnostics', () => {
     expect(report).not.toContain('DO_NOT_EXPORT');
     expect(markdown).not.toContain('DO_NOT_EXPORT');
     expect(source.warnings).toHaveLength(2);
+  });
+
+  it('lists a component failure once and keeps peer warnings out of each solution report', () => {
+    const failure = 'Entity Relationship (type 10) rel-id could not be documented: denied';
+    const owner: ParsedSolution = {
+      ...solution, warnings: [failure, 'Owner warning'],
+      unmappedComponents: [{ componentType: 10, componentTypeName: 'Entity Relationship', objectId: 'rel-id', error: failure }],
+    };
+    const peer: ParsedSolution = { ...solution, metadata: { ...solution.metadata, uniqueName: 'peer', displayName: 'Peer' } };
+    const report = generateDiagnosticsMarkdown(owner);
+    expect(report.split('rel-id could not be documented')).toHaveLength(2);
+    expect(report).toContain('Owner warning');
+    expect(generateDiagnosticsMarkdown(fillSolutionGapsFromPeerSolutions(peer, [owner]))).toBe('');
   });
 });

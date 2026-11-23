@@ -8,8 +8,12 @@ This document details module internals, key functions, data contracts, and imple
 - src/App.tsx: UI orchestration and application state machine
 - src/parser/solutionParser.ts: Solution ZIP and XML parsing pipeline
 - src/dataverse/solutionService.ts: connected solution discovery and metadata collection
+- src/dataverse/solutionBatch.ts and relationshipMetadata.ts: bounded collection batches and relationship metadata helpers
 - src/dataverse/componentTypes.ts: shared, corrected solution-component labels for collection, ZIP inventory, and dependencies
-- src/generator/markdownGenerator.ts: Markdown composition and diagram generation
+- src/generator/documentGeneration.ts: shared preparation, per-solution generation, and finalisation
+- src/generator/markdownGenerator.ts: solution Markdown composition
+- src/generator/dependencyAnalysis.ts, installationAnalysis.ts, and installationGraph.ts: dependency classification and installation planning
+- src/workers/*: typed worker protocol, bounded processing pool, compatibility fallback, and processing orchestration
 - src/types/solution.ts: Canonical domain model contracts
 - src/api/*: host/browser adapters, HTML/PDF/Excel export, and document rendering
 - src/components/ui/*: Reusable UI widgets
@@ -45,6 +49,14 @@ The repository's connected collector does not directly construct authenticated r
 - Publisher classification recognises unique names beginning with `Microsoft`, `msdyn`, `DefaultPublisher` or `CDSDefaultPublisher`, plus the recognised `msdyn`, `msdynce`, `mscrm`, `mspp`, `adx` and default `new` namespaces. Other `ms` prefixes without a recognised publisher remain unknown. A unique non-default publisher namespace can establish a custom item; missing/conflicting provenance stays unclassified. Solution membership and `isreadonly` are not proof of publisher origin.
 - Failed solution, publisher or business-unit reads remain distinguishable from successful empty lists when deriving counts. Metadata next links are rejected as partial inventories rather than reported as complete totals.
 
+### Background Processing
+
+- `src/workers/processingProtocol.ts` defines the request/response types for `parse`, `prepare`, `document`, and `finish` tasks.
+- `src/workers/processingPool.ts` caps processing at two concurrent workers. It terminates active workers and rejects queued jobs on cancellation.
+- `src/workers/processingRunner.ts` retries worker creation and transport failures in compatibility mode. ZIP parsing sends a cloned buffer to the worker so the original bytes remain available if transfer fails; local fallback yields between tasks and checks cancellation before and after each CPU-heavy stage.
+- `src/workers/processingTasks.ts` dispatches requests to the ZIP parser and generation modules. `src/workers/solutionProcessing.ts` preserves input ordering and coordinates parse and generation batches.
+- Connected Dataverse collection remains in the host context. A worker fallback resumes document work from already collected solution models rather than repeating collection. Processing errors are surfaced; only worker availability/transport errors trigger compatibility mode.
+
 ### Application Orchestration
 File: src/App.tsx
 
@@ -62,7 +74,7 @@ Key internal functions:
   - use namespaced ToolBox settings in PPTB and localStorage as a local-development fallback
 - buildConsolidatedResult
   - merges all loaded ParsedSolution objects, preserves document context and navigation, and optionally separates diagrams
-- extractDiagramsDocument
+- splitDiagramsDocument
   - creates a standalone diagrams-only Markdown document with its own table of contents and section links
 - isLargeOrComplexMarkdown
   - computes heuristic for loading feedback on heavy markdown payloads
@@ -72,11 +84,13 @@ Key internal functions:
 State machine summary:
 - Idle -> FilesQueued -> Processing -> ResultsAvailable -> Export/Reset
 
+Worker-backed processing follows explicit `parse`, `prepare`, `document`, and `finish` stages. Individual documents are generated with a maximum of two concurrent workers; the final stage creates combined output and optional installation reports. Cancellation and superseded settings updates dispose the active runner so stale work cannot replace newer results.
+
 ### Parsing Pipeline
 File: src/parser/solutionParser.ts
 
 Entry point:
-- parseSolutionZip(input, options)
+- `parseSolutionZip(file, onProgress?, signal?)`
 
 Core parser stages:
 1. open ZIP with JSZip
@@ -113,6 +127,8 @@ Generation stages:
 2. emit document header and table of contents
 3. emit section generators in deterministic order
 4. append back-to-top anchors and return markdown string
+
+`src/generator/documentGeneration.ts` coordinates peer enrichment, document generation, consolidated output, diagnostics, and optional installation-guide creation. `src/generator/dependencyAnalysis.ts` classifies declared dependencies; `src/generator/installationAnalysis.ts` resolves selected providers, installation order, and blockers. `src/generator/installationGraph.ts` derives cycle and readiness data, while `src/generator/localDocumentation.ts` renders installation and dependency reports. Diagram sections are composed by `solutionDiagrams.ts` and `installationDiagrams.ts`, using the bounded flowchart helper where appropriate.
 
 Representative section generators:
 - entities/tables and columns

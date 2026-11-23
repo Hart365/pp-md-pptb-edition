@@ -18,7 +18,7 @@ For access barriers, see the [Accessibility statement](ACCESSIBILITY.MD) for rep
 
 ## Development setup
 
-Requirements: Node.js 20 or later and npm.
+Requirements: Node.js 22.12 or later and npm (Mermaid 12 requires Node.js 22.12+ for development builds).
 
 ```powershell
 npm.cmd ci
@@ -46,6 +46,8 @@ For interface changes, check the affected task with a keyboard: logical focus or
 Check light and dark themes, Windows forced colours, text resizing and zoom/reflow (including 200% text and 400% zoom / a 320 CSS-pixel viewport), and reduced-motion settings where relevant. Genuine data tables and diagrams may need two-dimensional scrolling, but surrounding controls and content should remain usable.
 
 For generated documents and exports, consider headings, table structure, reading order, meaningful links, and text alternatives to diagrams. Don't assume a visually tidy PDF is an accessible one.
+
+For Excel changes, run `npm.cmd run test:unit -- src\api\excelExporter.test.ts src\workers\solutionProcessing.test.ts`. Inspect the saved XLSX, not just its in-memory cells: named `table_` Tables, per-table filters, frozen panes, hyperlinks, chart relationships and visible chart-data alternatives must survive packaging. Workbook generation is asynchronous; await it before downloads or adding files to a batch ZIP. Validate representative packages with Microsoft's Open XML SDK when changing native table/chart XML. In Excel, run Accessibility Checker and manually test contents/return links with the keyboard, table-header announcements and chart alternatives with a screen reader, and readability under magnification/high contrast. Record manual checks not performed rather than claiming conformance from structural or contrast tests alone.
 
 Run `npm.cmd run test:contrast` when changing colours or theme tokens, alongside the relevant code checks. It covers selected token pairs, not every rendered state or exported document. Record the browser or PPTB version, assistive technology, checks performed, and any gaps in your PR. If you couldn't test a combination, say so; that's more useful than a pass that hasn't been verified.
 

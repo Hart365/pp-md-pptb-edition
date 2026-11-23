@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { consolidateSolutions, DEFAULT_DOCUMENTATION_SETTINGS, didPeerGapFillAddData, extractDiagramsDocument, fillSolutionGapsFromPeerSolutions, generateConsolidatedMarkdown, generateMarkdown, splitDiagramsDocument, splitMarkdownByCategory } from './markdownGenerator';
-import { AppType, type EntityDefinition, type ParsedSolution } from '../types/solution';
+import {
+  consolidateSolutions, DEFAULT_DOCUMENTATION_SETTINGS, didPeerGapFillAddData, extractDiagramsDocument,
+  fillSolutionGapsFromPeerSolutions, generateConsolidatedMarkdown, generateMarkdown, normalizeDocumentationSettings,
+  splitDiagramsDocument, splitMarkdownByCategory,
+} from './markdownGenerator';
+import { AppType, AttributeType, ProcessCategory, type EntityDefinition, type ParsedSolution } from '../types/solution';
 
 const emptySolution: ParsedSolution = {
   metadata: { uniqueName: 'sample', displayName: 'Sample', version: '1.0.0.0', publisherName: 'Test', isManaged: false },
@@ -9,6 +13,26 @@ const emptySolution: ParsedSolution = {
   emailTemplates: [], reports: [], dashboards: [], pluginAssemblies: [], warnings: [],
   agents: [], aiModels: [], desktopFlows: [], dataflows: [], customApis: [], offlineProfiles: [],
 };
+
+describe('documentation setting defaults', () => {
+  it('keeps installation guide and dependency reporting off by default', () => {
+    expect(DEFAULT_DOCUMENTATION_SETTINGS.generateInstallationGuide).toBe(false);
+    expect(DEFAULT_DOCUMENTATION_SETTINGS.generateMissingDependencies).toBe(false);
+    expect(normalizeDocumentationSettings(undefined)).toEqual(DEFAULT_DOCUMENTATION_SETTINGS);
+  });
+
+  it('fills new settings when loading older or partial saved configurations', () => {
+    const settings = normalizeDocumentationSettings({
+      generateMissingDependencies: true,
+      metadata: { includeDefaultColumns: false },
+    });
+
+    expect(settings.generateMissingDependencies).toBe(true);
+    expect(settings.generateInstallationGuide).toBe(false);
+    expect(settings.metadata.includeDefaultColumns).toBe(false);
+    expect(settings.securityRoleFilters).toEqual(DEFAULT_DOCUMENTATION_SETTINGS.securityRoleFilters);
+  });
+});
 
 describe('modern artifact Markdown output', () => {
   it('keeps multi-line column descriptions inside a single table row', () => {
@@ -24,6 +48,90 @@ describe('modern artifact Markdown output', () => {
     expect(row).toBeDefined();
     expect(row).toContain('Line one<br>Line \\| two<br>Line three');
   });
+
+    describe('metadata-backed solution diagrams', () => {
+      const documented: ParsedSolution = {
+        ...emptySolution,
+        entities: [{
+          name: 'new_widget', logicalName: 'new_widget', isCustom: true,
+          attributes: [
+            { name: 'new_requiredid', type: AttributeType.String, required: true, isCustom: true },
+            { name: 'new_ownerid', type: AttributeType.Lookup, required: true, isCustom: true, lookupTarget: 'systemuser' },
+          ],
+          relationships: [],
+        }, {
+          name: 'context_only', logicalName: 'context_only', isCustom: true, enrichedFromDataverse: true,
+          attributes: [], relationships: [],
+        }],
+        processes: [{
+          name: 'Flow', uniqueName: 'new_flow', category: ProcessCategory.PowerAutomateFlow, steps: [],
+          relatedEntities: ['new_widget'], flowConnectors: ['SharePoint'],
+          flowConnectionReferences: ['new_connection'], flowEnvironmentVariables: ['new_variable'],
+        }],
+        apps: [{ name: 'App', uniqueName: 'new_app', appType: AppType.ModelDriven, entities: ['new_widget'], connectors: ['SharePoint'] }],
+        agents: [{ name: 'Agent', sourcePath: 'agent.json', connectors: ['SharePoint'] }],
+        connectionReferences: [{ name: 'new_connection', connectorId: 'sharepoint' }],
+        environmentVariables: [{ name: 'new_variable', schemaName: 'new_variable', type: 'Secret', currentValue: 'NEVER_EXPOSE_VALUE' }],
+        dataverseInsights: { customApis: [], dependencies: [
+          { dependentName: 'Flow', dependentType: 'Process', requiredName: 'new_widget', requiredType: 'Table' },
+        ] },
+      };
+
+      it('documents scoped inventory counts and static references with accessible diagram equivalents', () => {
+        const markdown = generateMarkdown(documented, { includeDiagrams: true });
+        const inventory = markdown.split('## Solution Component Inventory')[1].split('\n## ')[0];
+        const references = markdown.split('## Recorded Artifact References')[1].split('\n## ')[0];
+        expect(inventory).toContain('| Tables | 1 |');
+        expect(inventory).toContain('| Processes and flows | 1 |');
+        expect(inventory).toContain('not deployed-record counts');
+        expect(inventory).toContain('pie showData');
+        expect(inventory).toContain('accTitle: Documented component entries by category');
+        expect(references).toContain('| Process | Flow | Table | new_widget | Referenced table |');
+        expect(references).toContain('| Process | Flow | Connection reference | new_connection |');
+        expect(references).toContain('| App | App | Connector | SharePoint |');
+        expect(references).toContain('not execution order');
+        expect(references).toContain('accTitle: Recorded artifact references');
+        expect(markdown).not.toContain('NEVER_EXPOSE_VALUE');
+        expect(markdown).toContain('[Solution Component Inventory](#solution-component-inventory)');
+        expect(markdown).toContain('[Recorded Artifact References](#recorded-artifact-references)');
+      });
+
+      it('honours scope and diagram settings without treating uncollected entries as zero', () => {
+        const markdown = generateMarkdown(documented, {
+          includeDiagrams: false,
+          scope: { flows: false, apps: false, integration: false, modernArtifacts: false },
+        });
+        const inventory = markdown.split('## Solution Component Inventory')[1].split('\n## ')[0];
+        expect(inventory).not.toContain('| Processes and flows |');
+        expect(inventory).not.toContain('| Apps |');
+        expect(inventory).not.toContain('| Connection references |');
+        expect(inventory).toContain('omitted, not asserted to be absent');
+        expect(markdown).not.toContain('## Recorded Artifact References');
+        expect(markdown).not.toContain('```mermaid');
+      });
+
+      it('keeps reference tables in the main and category documents when diagrams are separated', () => {
+        const markdown = generateMarkdown(documented, { includeDiagrams: true });
+        const split = splitDiagramsDocument(markdown, 'Diagrams');
+        expect(split.mainMarkdown).toContain('| Process | Flow | Connection reference | new_connection |');
+        expect(split.mainMarkdown).not.toContain('```mermaid');
+        expect(split.diagramsMarkdown).toContain('accTitle: Recorded artifact references');
+        const inventory = splitMarkdownByCategory(split.mainMarkdown).find((file) => file.key === 'solution-inventory');
+        expect(inventory?.markdown).toContain('## Solution Component Inventory');
+        expect(inventory?.markdown).toContain('## Recorded Artifact References');
+      });
+
+      it('does not present required columns or invented placeholders as primary keys in the ERD', () => {
+        const markdown = generateMarkdown(documented, { includeDiagrams: true });
+        const erd = markdown.split('## Entity Relationship Diagram')[1].split('\n## ')[0];
+        expect(erd).toContain('accTitle: Entity Relationship Diagram');
+        expect(erd).toContain('new_ownerid FK');
+        expect(erd).not.toContain('new_requiredid PK');
+        expect(erd).not.toContain('logical_name PK');
+        expect(erd).not.toContain('context_only');
+        expect(erd).toContain('primary keys are not inferred from required fields');
+      });
+    });
 
   it('documents unmapped solution components in the output inventory', () => {
     const markdown = generateMarkdown({
@@ -153,6 +261,20 @@ describe('connected component documentation', () => {
     expect(splitMarkdownByCategory(markdown).find((category) => category.key === 'tables-and-relationships')?.markdown).toContain('new_status');
   });
 
+  it('renders entity relationships as one compact table', () => {
+    const markdown = generateMarkdown({ ...source, solutionComponents: [...source.solutionComponents!, {
+      componentType: 10, componentTypeName: 'Entity Relationship', objectId: 'rel-id', name: 'lk_new_case_createdby', entityLogicalName: 'new_case',
+      properties: [
+        { name: 'Relationship Type', value: 'One-to-Many' }, { name: 'Primary (Referenced) Table', value: 'systemuser' },
+        { name: 'Related (Referencing) Table', value: 'new_case' }, { name: 'Lookup Column', value: 'createdby' },
+      ],
+    }] });
+    expect(markdown).toContain('### Entity Relationships');
+    expect(markdown).toContain('| lk_new_case_createdby | One-to-Many | systemuser | new_case | createdby | - |');
+    expect(markdown).not.toContain('### Entity Relationship: lk_new_case_createdby');
+    expect(markdown).toContain('| Component Type | 62 (Site Map) |');
+  });
+
   it('adds a top-down Site Map hierarchy while retaining text in main and category documents', () => {
     const markdown = generateMarkdown(source);
     expect(markdown).toContain('flowchart TD');
@@ -246,25 +368,24 @@ describe('table metadata source labels', () => {
 
     it('appears last, has a contents link and escapes dependency values', () => {
       const markdown = generateMarkdown(source, options);
-      expect(markdown).toContain('[Missing Dependencies](#missing-dependencies)');
-      expect(markdown).toContain('| new_case.new_field | Column | account\\|special<br>name | Table | new_case | sample |');
-      expect(markdown).toContain('may already exist in the target environment');
+      expect(markdown).toContain('[Import Dependencies](#import-dependencies)');
+      expect(markdown).toContain('| sample | new_case.new_field | Column | account\\|special<br>name | Table |');
+      expect(markdown).toContain('Only items classified as “Missing” are absent from all of these');
       const headings = [...markdown.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
-      expect(headings[headings.length - 1]).toBe('Missing Dependencies');
-      expect(splitMarkdownByCategory(markdown).find((category) => category.key === 'reports-and-insights')?.markdown).toContain('## Missing Dependencies');
+      expect(headings[headings.length - 1]).toBe('Import Dependencies');
+      expect(splitMarkdownByCategory(markdown).find((category) => category.key === 'reports-and-insights')?.markdown).toContain('## Import Dependencies');
     });
 
     it('distinguishes an authoritative empty result from dependencies not collected', () => {
       const markdown = generateMarkdown({ ...emptySolution, missingDependencies: [] }, options);
-      expect(markdown).toContain('## Missing Dependencies');
-      expect(markdown).toContain('No missing installation/import prerequisites were declared for this solution');
+      expect(markdown).toContain('## Import Dependencies');
+      expect(markdown).toContain('No import prerequisites are declared in the solution ZIP');
       const unavailable = generateMarkdown(emptySolution, options);
       expect(unavailable).toContain('Dependency information is unavailable or incomplete.');
-      expect(unavailable).not.toContain('No missing installation/import prerequisites');
+      expect(unavailable).not.toContain('No import prerequisites are declared');
       const failed = generateMarkdown({ ...emptySolution, missingDependenciesError: 'Access denied' }, options);
-      expect(failed).not.toContain('Access denied');
       expect(failed).toContain('Dependency information is unavailable or incomplete.');
-      expect(failed).not.toContain('No missing installation/import prerequisites');
+      expect(failed).not.toContain('No import prerequisites are declared');
     });
 
     it('omits other solutions and runtime-only dependencies from an individual document', () => {
@@ -278,7 +399,7 @@ describe('table metadata source labels', () => {
           dependentName: 'Runtime flow', dependentType: 'Process', requiredName: 'runtime_only',
           requiredType: 'Table',
         }] },
-      }, options).split('## Missing Dependencies')[1];
+      }, options).split('## Import Dependencies')[1];
       expect(markdown).toContain('account\\|special');
       expect(markdown).not.toContain('other_solution_dependency');
       expect(markdown).not.toContain('runtime_only');
@@ -288,8 +409,8 @@ describe('table metadata source labels', () => {
       const markdown = generateConsolidatedMarkdown([
         source, { ...emptySolution, metadata: { ...emptySolution.metadata, uniqueName: 'second' } },
       ], options);
-      expect(markdown).toContain('## Missing Dependencies');
-      expect(markdown).toContain('[Missing Dependencies](#missing-dependencies)');
+      expect(markdown).toContain('## Import Dependencies');
+      expect(markdown).toContain('[Import Dependencies](#import-dependencies)');
     });
   });
 

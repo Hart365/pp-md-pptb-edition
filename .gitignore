@@ -16,6 +16,12 @@ dist-ssr
 # Generated sample exports
 samples/out/
 
+# Local generated documentation packs (may contain customer data)
+MD_Docs/
+/Solution_Installation_Guide.md
+/pp-md-pptb-edition-*-documents.zip
+/pp-md-pptb-edition-markdown-by-category.zip
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

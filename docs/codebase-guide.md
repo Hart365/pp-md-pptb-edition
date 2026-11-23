@@ -4,11 +4,12 @@
 
 PP-MD PPTB Edition is a React and TypeScript application that generates Power Platform solution documentation from either exported Solution ZIP files or a read-only Dataverse connection supplied by Power Platform ToolBox (PPTB).
 
-The application has three deliberate boundaries:
+The application has four deliberate boundaries:
 
 1. **Collectors** read and normalise solution data.
 2. **The shared model** represents ZIP and connected data consistently.
-3. **Generators and viewers** render, search, and export documentation without needing to know where the data came from.
+3. **Processing workers** run ZIP parsing and CPU-heavy document generation away from the interface thread where the host permits.
+4. **Generators and viewers** render, search, and export documentation without needing to know where the data came from.
 
 ## Runtime flow
 
@@ -19,9 +20,10 @@ flowchart LR
   B -->|Dataverse connection| D[solutionService]
   C --> E[ParsedSolution]
   D --> E
-  E --> F[markdownGenerator]
+  E --> F[Document generation]
   F --> G[MarkdownViewer]
   G --> H[Markdown / HTML / PDF / Excel / ZIP exports]
+  F -. bounded worker pool .-> I[Processing workers]
 ```
 
 ## Directory map
@@ -29,7 +31,7 @@ flowchart LR
 ### Application shell
 
 - `src/main.tsx` mounts React and global styles.
-- `src/App.tsx` owns launch mode, queued files, selected Dataverse solutions, document settings, result navigation, export actions, and error/status presentation.
+- `src/App.tsx` owns launch mode, queued files, selected Dataverse solutions, document settings, result navigation, export actions, and error/status presentation. ZIP parsing and CPU-heavy document generation use the processing runner where supported.
 - `src/App.module.css` contains the shell layout, responsive header, grouped export menu, responsive hamburger menu, welcome screen, and app-level focus/layout styles.
 - `src/assets/global.css` defines theme tokens, base typography, focus indicators, reduced-motion behaviour, print styles, and shared Markdown presentation.
 - `public/` contains default document configuration data, browser/app icons, and the manifest icon copied into the built distribution.
@@ -38,7 +40,7 @@ flowchart LR
 
 - `src/api/toolboxAPI.ts` wraps PPTB settings, notifications, connection access, clipboard, external browser, file-system, and Dataverse APIs.
 - `src/api/fileManager.ts` provides typed export functions and routes downloads through PPTB when available, with browser fallbacks for local development.
-- `src/api/excelExporter.ts` creates styled XLSX workbooks with overview (including optional document header details), table, relationship, process, app, integration, security, and automation sheets, plus one column sheet per table hyperlinked from the Tables sheet (each with a `Display Name (schema)` title row, a back link to Tables, and lookup target / option set columns). All sheet rows are sorted alphabetically on the first column and Description columns wrap.
+- `src/api/excelExporter.ts` creates styled XLSX workbooks with overview (including optional document header details), table, relationship, process, app, integration, security, and automation sheets, plus one column sheet per table hyperlinked from the Tables sheet (each with a `Display Name (schema)` title row, a back link to Tables, and lookup target / option set columns). `src/api/excelPackage.ts` adds the OOXML workbook tables, charts, frozen panes, and package relationships. All sheet rows are sorted alphabetically on the first column and Description columns wrap.
 - `src/api/documentRendering.tsx` holds shared Markdown sanitisation, heading slugs, standalone HTML building, SVG-to-PNG conversion, and `renderMarkdownDocument`, which renders Markdown plus Mermaid diagrams off-screen for the batch HTML/PDF ZIP export in `App.tsx`.
 - `src/api/pdfExporter.ts` builds a genuine text-based, searchable PDF directly from the generated Markdown (parsed via `unified`/`remark-parse`/`remark-gfm`) using `jsPDF`'s text/table/image drawing APIs — not a screenshot of the rendered view. Mermaid diagrams are embedded as pre-rendered PNGs supplied by `MarkdownViewer`; everything else (headings, paragraphs, lists, tables, code, links) is drawn as real vector text. Unicode symbols outside jsPDF's WinAnsi font range are swapped for ASCII equivalents (`sanitizePdfText`).
 
@@ -47,13 +49,18 @@ flowchart LR
 - `src/types/solution.ts` defines `ParsedSolution` and all normalised artefact types.
 - `src/parser/solutionParser.ts` reads ZIP entries, XML, JSON, and modern artefact files with `JSZip` and `fast-xml-parser`.
 - `src/dataverse/solutionService.ts` reads selected solution metadata through FetchXML, OData, and Dataverse metadata APIs. Connected collection is solution-component scoped and does not append environment-wide metadata.
+- `src/dataverse/solutionBatch.ts` and `src/dataverse/relationshipMetadata.ts` provide shared bounded batch and relationship-metadata helpers used by connected collection and dependency searches.
 - `src/dataverse/solutionService.test.ts` covers modern artefact capability fallbacks, environment-variable component scoping, value redaction, and collection policy behaviour.
 
 ### Documentation generation
 
-- `src/generator/markdownGenerator.ts` converts `ParsedSolution` into deterministic Markdown sections, tables, TOCs, Mermaid diagrams, dependency insights, consolidated documents, category files, and companion diagram documents.
+- `src/generator/documentGeneration.ts` prepares cross-solution enrichment, generates individual documents, and finishes consolidated and installation-guide output.
+- `src/generator/markdownGenerator.ts` converts `ParsedSolution` into deterministic Markdown sections, tables, TOCs, and solution documentation.
+- `src/generator/dependencyAnalysis.ts` classifies declared dependencies and indexes selected/environment providers.
+- `src/generator/installationAnalysis.ts` calculates selected-solution prerequisites, blockers, and a sequential installation order; `installationGraph.ts` derives cycle and readiness views without changing that order.
+- `src/generator/localDocumentation.ts` renders the installation guide and per-solution dependency reports. `installationDiagrams.ts`, `solutionDiagrams.ts`, and `flowchartDiagram.ts` produce bounded diagrams from the available evidence.
 - The consolidated document is produced from `consolidateSolutions(...)`, so it uses the same complete artefact model as individual documents.
-- `extractDiagramsDocument(...)` moves Mermaid sections into a standalone companion document when requested or when an individual document is too large/complex for comfortable viewing.
+- `splitDiagramsDocument(...)` moves Mermaid sections into a standalone companion document when requested or when an individual document is too large/complex for comfortable viewing.
 
 ### User interface components
 
@@ -63,6 +70,14 @@ flowchart LR
 - `src/components/ui/MarkdownViewer.tsx` renders sanitised Markdown, Mermaid diagrams, raw Markdown, search highlights, copy, internal navigation, and per-document exports.
 - `src/components/ui/MermaidDiagram.tsx` renders diagrams with textual captions and fallback content.
 - `src/components/ui/ProgressBar.tsx`, `UpdateChecker.tsx`, and `ThemeToggle.tsx` provide status, update, and theme interactions.
+
+### Background processing
+
+- `src/workers/processingProtocol.ts` defines typed requests and responses for ZIP parsing and document-generation stages.
+- `src/workers/processingPool.ts` runs at most two embedded workers concurrently and cancels pending and active work through an `AbortSignal`.
+- `src/workers/processingRunner.ts` retries worker-creation or transport failures in compatibility mode. The local fallback yields between stages; connected Dataverse collection is not repeated.
+- `src/workers/processingTasks.ts` dispatches parsing and generation operations; `src/workers/solutionProcessing.ts` coordinates bounded parse and document-generation work.
+- Worker and transport errors use local compatibility mode; processing errors remain visible to callers rather than being silently converted into successful results.
 
 ### Supporting code
 

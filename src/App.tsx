@@ -28,38 +28,33 @@ import { ProgressBar }       from './components/ui/ProgressBar';
 import { MarkdownViewer }    from './components/ui/MarkdownViewer';
 import { UpdateChecker }     from './components/ui/UpdateChecker';
 import { SolutionSidebar }   from './components/SolutionSidebar';
-import { parseSolutionZip }  from './parser/solutionParser';
 import {
-  generateMarkdown,
-  generateDiagnosticsMarkdown,
   generateDependencyReportMarkdown,
-  consolidateSolutions,
-  fillSolutionGapsFromPeerSolutions,
-  didPeerGapFillAddData,
   splitMarkdownByCategory,
-  splitDiagramsDocument,
   DEFAULT_DOCUMENTATION_SCOPE,
   DEFAULT_DOCUMENTATION_SETTINGS,
+  normalizeDocumentationSettings,
   type DocumentContext,
   type DocumentationScope,
   type DocumentationSettings,
   type DocumentationMetadataSettings,
   type DocumentationSecurityRoleFilters,
   type AttributeSelectionMode,
-  type EnrichmentIndicators,
 } from './generator/markdownGenerator';
-import type { EnvironmentAppendix, ParsedSolution, SolutionCollectionPolicy } from './types/solution';
+import { isLargeOrComplexMarkdown, sortSolutionResults, type SolutionResult, type ErdMode, type GenerationPreferences } from './generator/documentGeneration';
+import { generateDocumentsInWorkers, parseSolutionsInWorkers } from './workers/solutionProcessing';
+import type { ParsedSolution, SolutionCollectionPolicy } from './types/solution';
 import {
-  buildParsedSolutionFromDataverse,
   isCollectionCancelledError,
   listDataverseSolutions,
   withDataverseAbortSignal,
   type DataverseSolutionSummary,
 } from './dataverse/solutionService';
+import { collectDataverseSolutions } from './dataverse/solutionBatch';
 import { collectEnvironmentAppendix } from './dataverse/environmentCollector';
 import { useToolboxAPI }     from './hooks/useToolboxAPI';
-import { exportMarkdown, exportZip, exportHtml, exportExcel, exportPdf } from './api/fileManager';
-import { createSolutionWorkbook } from './api/excelExporter';
+import { exportMarkdown, exportZip, exportHtml, exportExcel, exportInstallationGuideExcel, exportPdf } from './api/fileManager';
+import { createInstallationGuideWorkbook, createSolutionWorkbook } from './api/excelExporter';
 import { createRenderedDocumentationPdf } from './api/pdfExporter';
 import { buildStandaloneHtmlDocument, renderMarkdownDocument, svgMarkupToPngDataUrl } from './api/documentRendering';
 import {
@@ -89,37 +84,12 @@ interface ProcessingEntry {
 type BatchExportFormat = 'html' | 'pdf' | 'xlsx';
 
 const BATCH_EXPORT_LABELS: Record<BatchExportFormat, string> = { html: 'HTML', pdf: 'PDF', xlsx: 'Excel' };
-
-interface SolutionResult {
-  solution:  ParsedSolution;
-  markdown:  string;
-  fileName:  string;
-  isConsolidated?: boolean;
-  peerGapFillApplied?: boolean;
-  dataverseMetadataEnriched?: boolean;
-  diagramsMarkdown?: string;
-  diagnosticsMarkdown?: string;
-  /**
-   * Environment-wide appendix collected for this run. Kept on the result (not the parsed solution)
-   * so it renders only in the consolidated "All Selected Solutions" document.
-   */
-  environmentAppendix?: EnvironmentAppendix;
-}
-
-type ErdMode = 'compact' | 'detailed-relationships';
 type LaunchMode = 'local' | 'dataverse';
-
-interface GenerationPreferences {
-  erdMode: ErdMode;
-  includeDiagrams: boolean;
-  includeDefaultColumns: boolean;
-  scope: DocumentationScope;
-  documentationSettings: DocumentationSettings;
-}
 
 interface SavedDocumentConfiguration extends DocumentContext {
   id: string;
   name: string;
+  documentationSettings: DocumentationSettings;
 }
 
 interface ConfigurationFile {
@@ -145,6 +115,19 @@ const EMPTY_DOCUMENT_CONTEXT: DocumentContext = {
   releaseDate: '',
 };
 
+function normalizeSavedConfiguration(value: unknown): SavedDocumentConfiguration | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const entry = value as Partial<SavedDocumentConfiguration>;
+  if (!entry.id || !entry.name) return undefined;
+  return {
+    ...EMPTY_DOCUMENT_CONTEXT,
+    ...entry,
+    id: entry.id,
+    name: entry.name,
+    documentationSettings: normalizeDocumentationSettings(entry.documentationSettings),
+  };
+}
+
 const APP_VERSION = packageJson.version;
 /** Prefer the PPTB manifest's repository URL; fall back to npm's repository field, normalized to a browsable https URL. */
 const GITHUB_REPO_URL = packageJson.configurations?.repository
@@ -161,31 +144,12 @@ function toSafeMarkdownBaseName(rawName: string | undefined | null, fallback: st
     .replace(/\s+/g, '_');
 }
 
-function solutionDisplayName(solution: ParsedSolution): string {
-  return (solution.metadata.displayName || solution.metadata.uniqueName || '').trim();
-}
-
-function sortSolutionResults(results: SolutionResult[]): SolutionResult[] {
-  return [...results].sort((left, right) => solutionDisplayName(left.solution).localeCompare(
-    solutionDisplayName(right.solution),
-    undefined,
-    { numeric: true, sensitivity: 'base' },
-  ));
-}
-
 function sortFilesByName(files: File[]): File[] {
   return [...files].sort((left, right) => left.name.localeCompare(
     right.name,
     undefined,
     { numeric: true, sensitivity: 'base' },
   ));
-}
-
-function resultEnrichmentIndicators(result: Pick<SolutionResult, 'peerGapFillApplied' | 'dataverseMetadataEnriched'>): EnrichmentIndicators {
-  return {
-    peerGapFillApplied: result.peerGapFillApplied,
-    dataverseMetadataEnriched: result.dataverseMetadataEnriched,
-  };
 }
 
 function isInvalidArchiveError(message: string): boolean {
@@ -196,7 +160,7 @@ async function readSavedConfigurations(): Promise<SavedDocumentConfiguration[]> 
   if (isInPPTBHost()) {
     const raw = await getSetting<SavedDocumentConfiguration[]>(LOCAL_CONFIG_STORAGE_KEY);
     if (!Array.isArray(raw)) return [];
-    return raw.filter((entry) => !!entry?.id && !!entry?.name);
+    return raw.map(normalizeSavedConfiguration).filter((entry): entry is SavedDocumentConfiguration => Boolean(entry));
   }
 
   try {
@@ -205,10 +169,7 @@ async function readSavedConfigurations(): Promise<SavedDocumentConfiguration[]> 
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
 
-    return parsed
-      .filter((entry) => typeof entry === 'object' && entry !== null)
-      .map((entry) => entry as SavedDocumentConfiguration)
-      .filter((entry) => !!entry.id && !!entry.name);
+    return parsed.map(normalizeSavedConfiguration).filter((entry): entry is SavedDocumentConfiguration => Boolean(entry));
   } catch {
     return [];
   }
@@ -258,119 +219,6 @@ async function writeHiddenConfigurationIds(ids: string[]): Promise<void> {
   }
 }
 
-function buildConsolidatedResult(
-  results: SolutionResult[],
-  generationPreferences: GenerationPreferences,
-  documentContext: DocumentContext,
-): SolutionResult {
-  const solutions = results.map((r) => r.solution);
-  const aggregated: ParsedSolution = {
-    ...consolidateSolutions(solutions),
-    environmentAppendix: results.find((result) => result.environmentAppendix)?.environmentAppendix,
-  };
-  const indicators: EnrichmentIndicators = {
-    peerGapFillApplied: results.some((result) => result.peerGapFillApplied),
-    dataverseMetadataEnriched: results.some((result) => result.dataverseMetadataEnriched),
-  };
-  const fullMarkdownWithDiagrams = generateMarkdown(aggregated, {
-    erdMode: generationPreferences.erdMode,
-    documentContext,
-    enrichmentIndicators: indicators,
-    includeDiagrams: generationPreferences.includeDiagrams,
-    includeDefaultColumns: generationPreferences.includeDefaultColumns,
-    scope: generationPreferences.scope,
-    documentationSettings: generationPreferences.documentationSettings,
-  });
-  const splitDocument = generationPreferences.includeDiagrams
-    ? splitDiagramsDocument(fullMarkdownWithDiagrams, 'All Selected Solutions: Diagrams')
-    : undefined;
-  const diagramsMarkdown = splitDocument?.diagramsMarkdown || undefined;
-  const markdown = splitDocument?.mainMarkdown ?? fullMarkdownWithDiagrams;
-
-  return {
-    solution: aggregated,
-    markdown,
-    fileName: 'all-selected-solutions.md',
-    isConsolidated: true,
-    diagramsMarkdown,
-    diagnosticsMarkdown: generateDiagnosticsMarkdown(aggregated) || undefined,
-    environmentAppendix: aggregated.environmentAppendix,
-    peerGapFillApplied: indicators.peerGapFillApplied,
-    dataverseMetadataEnriched: indicators.dataverseMetadataEnriched,
-  };
-}
-
-function generateSolutionDocument(
-  solution: ParsedSolution,
-  generationPreferences: GenerationPreferences,
-  documentContext: DocumentContext,
-  enrichmentIndicators?: EnrichmentIndicators,
-): Pick<SolutionResult, 'markdown' | 'diagramsMarkdown' | 'diagnosticsMarkdown'> {
-  const fullMarkdownWithDiagrams = generateMarkdown(solution, {
-    erdMode: generationPreferences.erdMode,
-    documentContext,
-    enrichmentIndicators,
-    includeDiagrams: generationPreferences.includeDiagrams,
-    includeDefaultColumns: generationPreferences.includeDefaultColumns,
-    scope: generationPreferences.scope,
-    documentationSettings: generationPreferences.documentationSettings,
-  });
-  const shouldSeparate = generationPreferences.includeDiagrams
-    && (generationPreferences.documentationSettings.separateDiagramsDocument || isLargeOrComplexMarkdown(fullMarkdownWithDiagrams));
-  const splitDocument = shouldSeparate
-    ? splitDiagramsDocument(fullMarkdownWithDiagrams, `${solution.metadata.displayName || solution.metadata.uniqueName}: Diagrams`)
-    : undefined;
-
-  return {
-    markdown: splitDocument?.mainMarkdown ?? fullMarkdownWithDiagrams,
-    diagramsMarkdown: splitDocument?.diagramsMarkdown || undefined,
-    diagnosticsMarkdown: generateDiagnosticsMarkdown(solution) || undefined,
-  };
-}
-
-function buildResultsWithCombinedDocument(
-  baseResults: SolutionResult[],
-  generationPreferences: GenerationPreferences,
-  documentContext: DocumentContext,
-): SolutionResult[] {
-  const sortedBase = sortSolutionResults(baseResults
-    .filter((entry) => !entry.isConsolidated));
-  const sharedMerged = sortedBase.length > 1
-    ? consolidateSolutions(sortedBase.map((entry) => entry.solution))
-    : undefined;
-
-  const enrichedBase = sortedBase.map((entry, index, allEntries) => {
-    const peerSolutions = allEntries
-      .filter((_, peerIndex) => peerIndex !== index)
-      .map((peer) => peer.solution);
-    const enrichedSolution = fillSolutionGapsFromPeerSolutions(entry.solution, peerSolutions, sharedMerged);
-    const peerGapFillApplied = didPeerGapFillAddData(entry.solution, enrichedSolution);
-
-    const document = generateSolutionDocument(enrichedSolution, generationPreferences, documentContext, resultEnrichmentIndicators({
-      peerGapFillApplied,
-      dataverseMetadataEnriched: entry.dataverseMetadataEnriched,
-    }));
-
-    return {
-      ...entry,
-      solution: enrichedSolution,
-      peerGapFillApplied,
-      markdown: document.markdown,
-      diagramsMarkdown: document.diagramsMarkdown,
-      diagnosticsMarkdown: document.diagnosticsMarkdown,
-    };
-  });
-
-  // The Environment Appendix is only rendered in the consolidated document, so that document is
-  // always created when an appendix exists, even for a single solution.
-  const hasEnvironmentAppendix = enrichedBase.some((entry) => entry.environmentAppendix);
-  if ((generationPreferences.documentationSettings.createConsolidatedDocument && enrichedBase.length > 1) || hasEnvironmentAppendix) {
-    return [...enrichedBase, buildConsolidatedResult(enrichedBase, generationPreferences, documentContext)];
-  }
-
-  return enrichedBase;
-}
-
 function confirmDiscardResults(action: string, resultCount: number): boolean {
   if (resultCount === 0) return true;
   return window.confirm(`${action} will discard ${resultCount} generated document${resultCount === 1 ? '' : 's'}. Continue?`);
@@ -378,42 +226,11 @@ function confirmDiscardResults(action: string, resultCount: number): boolean {
 
 function getLastBaseResultIndex(items: SolutionResult[]): number {
   for (let index = items.length - 1; index >= 0; index -= 1) {
-    if (!items[index].isConsolidated) {
+    if (!items[index].isConsolidated && !items[index].isReport && !items[index].isImportedMarkdown) {
       return index;
     }
   }
   return 0;
-}
-
-function rebuildResults(
-  results: SolutionResult[],
-  generationPreferences: GenerationPreferences,
-  documentContext: DocumentContext,
-): SolutionResult[] {
-  const base = results.filter((entry) => !entry.isConsolidated);
-  return buildResultsWithCombinedDocument(base, generationPreferences, documentContext);
-}
-
-/**
- * Estimates whether Markdown content is expensive to render.
- *
- * This keeps the UI responsive by showing a temporary "Please Wait" state
- * before mounting very large/complex markdown documents.
- */
-function isLargeOrComplexMarkdown(markdown: string): boolean {
-  const lengthThreshold = 45000;
-  const headingThreshold = 80;
-  const tableRowThreshold = 250;
-  const mermaidThreshold = 6;
-
-  const headingCount = (markdown.match(/^#{2,6}\s+/gm) ?? []).length;
-  const tableRowCount = (markdown.match(/^\|.*\|\s*$/gm) ?? []).length;
-  const mermaidCount = (markdown.match(/```mermaid/g) ?? []).length;
-
-  return markdown.length >= lengthThreshold
-    || headingCount >= headingThreshold
-    || tableRowCount >= tableRowThreshold
-    || mermaidCount >= mermaidThreshold;
 }
 
 // ---------------------------------------------------------------------------
@@ -496,6 +313,7 @@ export default function App() {
   const operationCancelledRef = useRef(false);
   /** Aborts in-flight Dataverse requests and ZIP parsing when the user selects Cancel. */
   const operationAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
   const invalidArchiveOkRef = useRef<HTMLButtonElement | null>(null);
   const markdownImportRef = useRef<HTMLInputElement | null>(null);
 
@@ -506,12 +324,51 @@ export default function App() {
     scope: documentationScope,
     documentationSettings,
   }), [erdMode, includeDiagrams, includeDefaultColumns, documentationScope, documentationSettings]);
-  const contextRebuildTimer = useRef<number | undefined>(undefined);
+  const generatedSnapshot = useRef<{
+    results: SolutionResult[];
+    preferences: GenerationPreferences;
+    context: DocumentContext;
+  } | null>(null);
 
-  useEffect(() => () => {
-    if (contextRebuildTimer.current !== undefined) {
-      window.clearTimeout(contextRebuildTimer.current);
-    }
+  const handleProcessingFallback = useCallback((message: string) => {
+    setStatusMsg(message);
+    void showNotification('Processing Compatibility Mode', message, 'warning', 6000);
+  }, []);
+
+  useEffect(() => {
+    if (isProcessing || results.length === 0) return;
+    const snapshot = generatedSnapshot.current;
+    if (snapshot?.results === results && snapshot.preferences === generationPreferences && snapshot.context === documentContext) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setStatusMsg('Updating documentation…');
+      void generateDocumentsInWorkers(results, generationPreferences, documentContext, controller.signal, handleProcessingFallback, setStatusMsg)
+        .then((nextResults) => {
+          if (controller.signal.aborted) return;
+          generatedSnapshot.current = { results: nextResults, preferences: generationPreferences, context: documentContext };
+          setResults(nextResults);
+          setStatusMsg('Documentation updated.');
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted || isCollectionCancelledError(error)) return;
+          console.error('Documentation generation failed:', error);
+          const message = error instanceof Error ? error.message : 'Unable to update documentation.';
+          setStatusMsg(`Documentation update failed: ${message}`);
+          void showNotification('Documentation Update Failed', message, 'error', 4000);
+        });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [results, generationPreferences, documentContext, isProcessing, handleProcessingFallback]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      operationAbortRef.current?.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -624,7 +481,9 @@ export default function App() {
         }
         if (!active) return;
         setConfigurations(
-          [...data.configurations, ...localConfigs].filter((config) => !hiddenConfigIds.has(config.id)),
+          [...data.configurations, ...localConfigs]
+            .map(normalizeSavedConfiguration)
+            .filter((config): config is SavedDocumentConfiguration => config !== undefined && !hiddenConfigIds.has(config.id)),
         );
         setConfigLoadError('');
       } catch (err: unknown) {
@@ -655,7 +514,9 @@ export default function App() {
       sprint: config.sprint ?? '',
       releaseDate: config.releaseDate ?? '',
     };
+    const nextDocumentationSettings = normalizeDocumentationSettings(config.documentationSettings);
 
+    setDocumentationSettings(nextDocumentationSettings);
     setDocumentContext({
       client: nextDocumentContext.client,
       project: nextDocumentContext.project,
@@ -664,8 +525,7 @@ export default function App() {
       sprint: nextDocumentContext.sprint,
       releaseDate: nextDocumentContext.releaseDate,
     });
-    setResults((prev) => rebuildResults(prev, generationPreferences, nextDocumentContext));
-  }, [generationPreferences]);
+  }, []);
 
   const handleConfigurationSelect = useCallback((event: ChangeEvent<HTMLSelectElement>) => {
     const value = event.target.value;
@@ -681,14 +541,7 @@ export default function App() {
     const nextDocumentContext = { ...documentContext, [field]: value };
     setSelectedConfigId('custom');
     setDocumentContext(nextDocumentContext);
-    if (contextRebuildTimer.current !== undefined) {
-      window.clearTimeout(contextRebuildTimer.current);
-    }
-    contextRebuildTimer.current = window.setTimeout(() => {
-      setResults((prev) => rebuildResults(prev, generationPreferences, nextDocumentContext));
-      contextRebuildTimer.current = undefined;
-    }, 300);
-  }, [documentContext, generationPreferences]);
+  }, [documentContext]);
 
   const handleSaveConfiguration = useCallback(async () => {
     const name = newConfigName.trim();
@@ -707,6 +560,7 @@ export default function App() {
       sow: documentContext.sow,
       sprint: documentContext.sprint,
       releaseDate: documentContext.releaseDate,
+      documentationSettings,
     };
 
     const savedConfigs = await readSavedConfigurations();
@@ -725,7 +579,7 @@ export default function App() {
 
     setSelectedConfigId(configId);
     setStatusMsg(`Configuration "${name}" saved.`);
-  }, [newConfigName, documentContext]);
+  }, [newConfigName, documentContext, documentationSettings]);
 
   const handleDeleteConfiguration = useCallback(async (configId: string) => {
     if (configId === 'custom') return;
@@ -841,12 +695,13 @@ export default function App() {
         emailTemplates: [], reports: [], dashboards: [], pluginAssemblies: [], warnings: [],
         agents: [], aiModels: [], desktopFlows: [], dataflows: [], customApis: [], offlineProfiles: [],
       };
-      setResults((current) => [...current.filter((result) => !result.isConsolidated), {
+      setResults((current) => [...current.filter((result) => !result.isConsolidated && !result.isReport), {
         solution: imported,
         markdown,
         fileName: file.name,
+        isImportedMarkdown: true,
       }]);
-      setActiveIdx(results.filter((result) => !result.isConsolidated).length);
+      setActiveIdx(results.filter((result) => !result.isConsolidated && !result.isReport).length);
       setDocumentView('main');
       setStatusMsg(`Opened ${file.name}.`);
     } catch {
@@ -868,12 +723,7 @@ export default function App() {
 
   // ── File processing ───────────────────────────────────────────────────────
 
-  /**
-   * Processes an array of ZIP files sequentially, updating progress state
-   * as each file is parsed.
-   *
-   * @param files - Files selected by the user
-   */
+  /** Parses ZIPs in bounded workers, then generates documents using the complete solution set. */
   const handleFilesSelected = useCallback(async (files: File[]) => {
     const sortedFiles = sortFilesByName(files);
     operationCancelledRef.current = false;
@@ -894,77 +744,69 @@ export default function App() {
     const invalidArchiveFiles: string[] = [];
     let cancelledCount = 0;
 
-    for (let i = 0; i < sortedFiles.length; i++) {
-      const file = sortedFiles[i];
-      if (operationCancelledRef.current) {
-        cancelledCount = sortedFiles.length - i;
-        for (let pendingIndex = i; pendingIndex < sortedFiles.length; pendingIndex += 1) {
-          updateProcessingEntry(pendingIndex, (entry) => ({ ...entry, error: 'Cancelled before processing.' }));
-        }
-        break;
-      }
-
-      try {
-        setStatusMsg(`Parsing ${file.name}…`);
-
-        const solution = await parseSolutionZip(file, (pct) => {
-          // Update progress for this specific file
-          updateProcessingEntry(i, (entry) => ({ ...entry, progress: pct }));
-        }, abortController.signal);
-        if (operationCancelledRef.current) {
-          cancelledCount = sortedFiles.length - i;
-          for (let pendingIndex = i; pendingIndex < sortedFiles.length; pendingIndex += 1) {
-            updateProcessingEntry(pendingIndex, (entry) => ({ ...entry, error: 'Cancelled before processing.' }));
+    try {
+      const outcomes = await parseSolutionsInWorkers(sortedFiles, abortController.signal, {
+        onFallback: handleProcessingFallback,
+        onProgress: (index, percent) => {
+          setStatusMsg(`Parsing ${sortedFiles[index].name}…`);
+          updateProcessingEntry(index, (entry) => ({ ...entry, progress: percent }));
+        },
+        onSettled: (index, outcome) => {
+          if (outcome.status === 'fulfilled') {
+            updateProcessingEntry(index, (entry) => ({ ...entry, progress: 100 }));
+          } else {
+            const message = isCollectionCancelledError(outcome.reason)
+              ? 'Cancelled before processing completed.'
+              : outcome.reason instanceof Error ? outcome.reason.message : 'Unable to parse this solution.';
+            updateProcessingEntry(index, (entry) => ({ ...entry, progress: 0, error: message }));
+            if (!isCollectionCancelledError(outcome.reason) && isInvalidArchiveError(message)) invalidArchiveFiles.push(sortedFiles[index].name);
           }
-          break;
-        }
+        },
+      });
+      outcomes.forEach((outcome, index) => {
+        if (outcome.status === 'fulfilled') newResults.push({ solution: outcome.value, markdown: '', fileName: sortedFiles[index].name });
+        else if (isCollectionCancelledError(outcome.reason)) cancelledCount += 1;
+      });
 
-        setStatusMsg(`Generating documentation for ${file.name}…`);
-        newResults.push({ solution, markdown: '', fileName: file.name });
+      if (newResults.length > 0) {
+        if (!mountedRef.current) return;
+        setStatusMsg('Generating documentation for the processed solutions…');
+        const existingBase = results.filter((r) => !r.isConsolidated);
+        const mergedBase = [...existingBase, ...newResults];
+        // Completed parses remain useful after cancellation; document only those completed models.
+        const generationController = abortController.signal.aborted ? new AbortController() : abortController;
+        operationAbortRef.current = generationController;
+        const nextResults = await generateDocumentsInWorkers(mergedBase, generationPreferences, documentContext, generationController.signal, handleProcessingFallback, setStatusMsg);
 
-        // Mark as complete
-        updateProcessingEntry(i, (entry) => ({ ...entry, progress: 100 }));
-      } catch (err: unknown) {
-        if (isCollectionCancelledError(err)) {
-          cancelledCount = sortedFiles.length - i;
-          for (let pendingIndex = i; pendingIndex < sortedFiles.length; pendingIndex += 1) {
-            updateProcessingEntry(pendingIndex, (entry) => ({ ...entry, progress: 0, error: 'Cancelled before processing.' }));
-          }
-          break;
-        }
-        const msg = (err as Error).message ?? 'Unknown error';
-        updateProcessingEntry(i, (entry) => ({ ...entry, progress: 0, error: msg }));
-        if (isInvalidArchiveError(msg)) {
-          invalidArchiveFiles.push(file.name);
-        }
-        // Continue with remaining files rather than aborting
+        generatedSnapshot.current = { results: nextResults, preferences: generationPreferences, context: documentContext };
+        setResults(nextResults);
+        setActiveIdx(getLastBaseResultIndex(nextResults));
+        setDocumentView('main');
+        const count  = newResults.length;
+        const failed = sortedFiles.length - count - cancelledCount;
+        const consolidatedNote = nextResults.some((r) => r.isConsolidated) ? ' A consolidated "All Selected Solutions" document was also created.' : '';
+        setStatusMsg(
+          `${cancelledCount ? 'Cancelled' : 'Done'}: ${count} document${count === 1 ? '' : 's'} generated${failed > 0 ? `, ${failed} file${failed === 1 ? '' : 's'} failed` : ''}${cancelledCount > 0 ? `, ${cancelledCount} file${cancelledCount === 1 ? '' : 's'} not processed` : ''}.${consolidatedNote}`,
+        );
+      } else {
+        setStatusMsg(cancelledCount > 0
+          ? `Cancelled before any documents were generated; ${cancelledCount} file${cancelledCount === 1 ? '' : 's'} not processed.`
+          : 'No documents generated. See the retained processing errors below.');
       }
+    } catch (error) {
+      if (isCollectionCancelledError(error)) {
+        setStatusMsg('Documentation generation cancelled. Previously generated documents were retained.');
+      } else {
+        console.error('Local documentation generation failed:', error);
+        const message = error instanceof Error ? error.message : 'Unable to generate documentation.';
+        setStatusMsg(`Documentation generation failed: ${message}`);
+        await showNotification('Documentation Generation Failed', message, 'error', 4000);
+      }
+    } finally {
+      setIsProcessing(false);
+      operationAbortRef.current = null;
+      setProcessing((previous) => previous.filter((entry) => !!entry.error));
     }
-
-    if (newResults.length > 0) {
-      setStatusMsg('Generating documentation for the processed solutions…');
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-      const existingBase = results.filter((r) => !r.isConsolidated);
-      const mergedBase = [...existingBase, ...newResults];
-      const nextResults = buildResultsWithCombinedDocument(mergedBase, generationPreferences, documentContext);
-
-      setResults(nextResults);
-      setActiveIdx(getLastBaseResultIndex(nextResults));
-      setDocumentView('main');
-      const count  = newResults.length;
-      const failed = sortedFiles.length - count - cancelledCount;
-      const consolidatedNote = nextResults.some((r) => r.isConsolidated) ? ' A consolidated "All Selected Solutions" document was also created.' : '';
-      setStatusMsg(
-        `${cancelledCount ? 'Cancelled' : 'Done'}: ${count} document${count === 1 ? '' : 's'} generated${failed > 0 ? `, ${failed} file${failed === 1 ? '' : 's'} failed` : ''}${cancelledCount > 0 ? `, ${cancelledCount} file${cancelledCount === 1 ? '' : 's'} not processed` : ''}.${consolidatedNote}`,
-      );
-    } else {
-      setStatusMsg(cancelledCount > 0
-        ? `Cancelled before any documents were generated; ${cancelledCount} file${cancelledCount === 1 ? '' : 's'} not processed.`
-        : 'No documents generated. Check that the files are valid Power Platform solution ZIPs.');
-    }
-
-    setIsProcessing(false);
-    operationAbortRef.current = null;
     if (invalidArchiveFiles.length > 0) {
       setInvalidArchiveMessage(
         invalidArchiveFiles.length === 1
@@ -972,12 +814,12 @@ export default function App() {
           : `${invalidArchiveFiles.length} invalid ZIP archives were removed from the selection list.`,
       );
     }
-    setProcessing((previous) => previous.filter((entry) => !!entry.error));
   }, [
     results,
     documentContext,
     generationPreferences,
     updateProcessingEntry,
+    handleProcessingFallback,
   ]);
 
   const handleGenerateSelectedDataverseSolutions = useCallback(async () => {
@@ -1014,47 +856,41 @@ export default function App() {
       let failedCount = 0;
       let cancelledCount = 0;
 
-      for (let index = 0; index < selectedSummaries.length; index += 1) {
-        const summary = selectedSummaries[index];
-        if (operationCancelledRef.current) {
-          cancelledCount = selectedSummaries.length - index;
-          for (let pendingIndex = index; pendingIndex < selectedSummaries.length; pendingIndex += 1) {
-            updateProcessingEntry(pendingIndex, (entry) => ({ ...entry, error: 'Cancelled before processing.' }));
-          }
-          break;
-        }
-        try {
-          const solution = await runWithAbort(() => buildParsedSolutionFromDataverse(summary.solutionId, ({ message, percent }) => {
-            setStatusMsg(message);
+      const outcomes = await collectDataverseSolutions(
+        selectedSummaries,
+        dataverseCollectionPolicy,
+        abortController.signal,
+        {
+          onProgress: (index, { message, percent }) => {
+            setStatusMsg(`${selectedSummaries[index].displayName}: ${message}`);
             updateProcessingEntry(index, (entry) => ({ ...entry, progress: percent }));
-          }, dataverseCollectionPolicy));
-          if (operationCancelledRef.current) {
-            cancelledCount = selectedSummaries.length - index;
-            for (let pendingIndex = index; pendingIndex < selectedSummaries.length; pendingIndex += 1) {
-              updateProcessingEntry(pendingIndex, (entry) => ({ ...entry, error: 'Cancelled before processing.' }));
+          },
+          onSettled: (index, outcome) => {
+            if (outcome.status === 'fulfilled') {
+              updateProcessingEntry(index, (entry) => ({ ...entry, progress: 100 }));
+            } else {
+              const message = isCollectionCancelledError(outcome.reason)
+                ? 'Cancelled before processing completed.'
+                : outcome.reason instanceof Error ? outcome.reason.message : 'Unable to read this solution.';
+              updateProcessingEntry(index, (entry) => ({ ...entry, error: message }));
             }
-            break;
-          }
+          },
+        },
+      );
+      outcomes.forEach((outcome, index) => {
+        if (outcome.status === 'fulfilled') {
           generatedResults.push({
-            solution,
+            solution: outcome.value,
             markdown: '',
-            fileName: `${summary.uniqueName}.dataverse`,
+            fileName: `${selectedSummaries[index].uniqueName}.dataverse`,
             dataverseMetadataEnriched: false,
           });
-          updateProcessingEntry(index, (entry) => ({ ...entry, progress: 100 }));
-        } catch (error) {
-          if (isCollectionCancelledError(error)) {
-            cancelledCount = selectedSummaries.length - index;
-            for (let pendingIndex = index; pendingIndex < selectedSummaries.length; pendingIndex += 1) {
-              updateProcessingEntry(pendingIndex, (entry) => ({ ...entry, progress: 0, error: 'Cancelled before processing.' }));
-            }
-            break;
-          }
+        } else if (isCollectionCancelledError(outcome.reason)) {
+          cancelledCount += 1;
+        } else {
           failedCount += 1;
-          const message = error instanceof Error ? error.message : 'Unable to read this solution.';
-          updateProcessingEntry(index, (entry) => ({ ...entry, error: message }));
         }
-      }
+      });
 
       let environmentAppendixNote = '';
       if (generatedResults.length > 0 && dataverseCollectionPolicy === 'environmentAppendix' && !operationCancelledRef.current) {
@@ -1073,15 +909,18 @@ export default function App() {
       }
 
       if (generatedResults.length > 0) {
+        if (!mountedRef.current) return;
         setStatusMsg('Generating documentation for the collected Dataverse solutions…');
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
         const hasNewAppendix = generatedResults.some((entry) => entry.environmentAppendix);
         // Keep only the most recently collected appendix so the consolidated document is never stale.
         const existingBase = results
           .filter((entry) => !entry.isConsolidated)
           .map((entry) => (hasNewAppendix && entry.environmentAppendix ? { ...entry, environmentAppendix: undefined } : entry));
         const mergedBase = sortSolutionResults([...existingBase, ...generatedResults]);
-        const nextResults = buildResultsWithCombinedDocument(mergedBase, generationPreferences, documentContext);
+        const generationController = abortController.signal.aborted ? new AbortController() : abortController;
+        operationAbortRef.current = generationController;
+        const nextResults = await generateDocumentsInWorkers(mergedBase, generationPreferences, documentContext, generationController.signal, handleProcessingFallback, setStatusMsg);
+        generatedSnapshot.current = { results: nextResults, preferences: generationPreferences, context: documentContext };
         setResults(nextResults);
         setActiveIdx(getLastBaseResultIndex(nextResults));
         setDocumentView('main');
@@ -1098,9 +937,13 @@ export default function App() {
         await showNotification('Dataverse Read Failed', 'No selected solutions could be documented. See the errors below.', 'error', 4000);
       }
     } catch (error) {
+      if (isCollectionCancelledError(error)) {
+        setStatusMsg('Documentation generation cancelled. Previously generated documents were retained.');
+        return;
+      }
       const message = error instanceof Error ? error.message : 'Unable to read the selected solution.';
       setStatusMsg(`Failed to generate Dataverse documentation: ${message}`);
-      await showNotification('Dataverse Read Failed', message, 'error', 4000);
+      await showNotification('Documentation Generation Failed', message, 'error', 4000);
     } finally {
       operationAbortRef.current = null;
       setBusySolutionIds([]);
@@ -1117,6 +960,7 @@ export default function App() {
     selectedDataverseSolutionIds,
     dataverseCollectionPolicy,
     updateProcessingEntry,
+    handleProcessingFallback,
   ]);
 
   const handleDataverseCollectionPolicyChange = useCallback((nextPolicy: SolutionCollectionPolicy) => {
@@ -1164,60 +1008,39 @@ export default function App() {
   const handleToggleErdMode = useCallback(() => {
     const nextMode: ErdMode = erdMode === 'detailed-relationships' ? 'compact' : 'detailed-relationships';
 
-    const nextPreferences: GenerationPreferences = {
-      ...generationPreferences,
-      erdMode: nextMode,
-    };
-
-    setResults((prev) => rebuildResults(prev, nextPreferences, documentContext));
-
     setErdMode(nextMode);
     setStatusMsg(`ERD mode switched to ${nextMode === 'compact' ? 'Compact' : 'Detailed-Relationships'}.`);
-  }, [erdMode, documentContext, generationPreferences]);
+  }, [erdMode]);
 
   const handleToggleIncludeDiagrams = useCallback(() => {
     const nextIncludeDiagrams = !includeDiagrams;
-    const nextPreferences: GenerationPreferences = {
-      ...generationPreferences,
-      includeDiagrams: nextIncludeDiagrams,
-    };
-
     setIncludeDiagrams(nextIncludeDiagrams);
-    setResults((prev) => rebuildResults(prev, nextPreferences, documentContext));
     setStatusMsg(nextIncludeDiagrams
       ? 'Generate Diagrams enabled.'
       : 'Generate Diagrams disabled. Diagram sections will be excluded.');
-  }, [includeDiagrams, generationPreferences, documentContext]);
+  }, [includeDiagrams]);
 
   const handleToggleIncludeDefaultColumns = useCallback(() => {
     const nextIncludeDefaultColumns = !includeDefaultColumns;
-    const nextPreferences: GenerationPreferences = {
-      ...generationPreferences,
-      includeDefaultColumns: nextIncludeDefaultColumns,
-    };
-
     setIncludeDefaultColumns(nextIncludeDefaultColumns);
-    setResults((prev) => rebuildResults(prev, nextPreferences, documentContext));
     setStatusMsg(nextIncludeDefaultColumns
       ? 'Include Default Columns enabled.'
       : 'Include Default Columns disabled. Default/system columns will be excluded.');
-  }, [includeDefaultColumns, generationPreferences, documentContext]);
+  }, [includeDefaultColumns]);
 
   const handleScopeToggle = useCallback((section: keyof DocumentationScope) => {
     setDocumentationScope((current) => {
       const next = { ...current, [section]: !current[section] };
-      setResults((results) => rebuildResults(results, { ...generationPreferences, scope: next }, documentContext));
       return next;
     });
-  }, [documentContext, generationPreferences]);
+  }, []);
 
   const handleDocumentationSettingsChange = useCallback((update: DocumentationSettingsUpdate) => {
     setDocumentationSettings((current) => {
       const next = { ...current, ...update, metadata: { ...current.metadata, ...update.metadata }, securityRoleFilters: { ...current.securityRoleFilters, ...update.securityRoleFilters } };
-      setResults((results) => rebuildResults(results, { ...generationPreferences, documentationSettings: next }, documentContext));
       return next;
     });
-  }, [documentContext, generationPreferences]);
+  }, []);
 
   const handleGenerateLocalQueuedSolutions = useCallback(() => {
     if (isProcessing || queuedLocalFiles.length === 0) return;
@@ -1262,6 +1085,15 @@ export default function App() {
     window.setTimeout(() => setIsViewerLoading(false), 350);
   }, [activeIdx, results]);
 
+  const handleSelectDiagnostics = useCallback((resultIndex: number) => {
+    const next = results[resultIndex];
+    if (!next?.diagnosticsMarkdown) return;
+    setActiveIdx(resultIndex);
+    setDocumentView('diagnostics');
+    setIsViewerLoading(isLargeOrComplexMarkdown(next.diagnosticsMarkdown));
+    window.setTimeout(() => setIsViewerLoading(false), 350);
+  }, [results]);
+
   // ── Export ────────────────────────────────────────────────────────────────
 
   /**
@@ -1273,12 +1105,12 @@ export default function App() {
     const markdown = documentView === 'diagrams' ? result.diagramsMarkdown
       : documentView === 'diagnostics' ? result.diagnosticsMarkdown : result.markdown;
     if (!markdown) return;
-    const safeName = toSafeMarkdownBaseName(
-      result.solution.metadata.displayName || result.solution.metadata.uniqueName,
-      'solution',
-    );
+    const safeName = result.reportKind
+      ? toSafeMarkdownBaseName(result.fileName.replace(/\.md$/i, ''), 'report')
+      : toSafeMarkdownBaseName(result.solution.metadata.displayName || result.solution.metadata.uniqueName, 'solution');
     try {
-      await exportMarkdown(markdown, `${safeName}-${documentView === 'main' ? 'documentation' : documentView}`);
+      await exportMarkdown(markdown, result.reportKind && documentView === 'main'
+        ? safeName : `${safeName}-${documentView === 'main' ? 'documentation' : documentView}`);
       await showNotification('Export Successful', 'Markdown document exported successfully.', 'success', 3000);
     } catch (error) {
       console.error('Export failed:', error);
@@ -1292,12 +1124,12 @@ export default function App() {
   const handleExportHtml = useCallback(async (html: string) => {
     const result = results[activeIdx];
     if (!result) return;
-    const safeName = toSafeMarkdownBaseName(
-      result.solution.metadata.displayName || result.solution.metadata.uniqueName,
-      'solution',
-    );
+    const safeName = result.reportKind
+      ? toSafeMarkdownBaseName(result.fileName.replace(/\.md$/i, ''), 'report')
+      : toSafeMarkdownBaseName(result.solution.metadata.displayName || result.solution.metadata.uniqueName, 'solution');
     try {
-      await exportHtml(html, `${safeName}-${documentView === 'main' ? 'documentation' : documentView}`);
+      await exportHtml(html, result.reportKind && documentView === 'main'
+        ? safeName : `${safeName}-${documentView === 'main' ? 'documentation' : documentView}`);
       await showNotification('Export Successful', 'HTML document exported successfully.', 'success', 3000);
     } catch (error) {
       console.error('HTML export failed:', error);
@@ -1307,11 +1139,22 @@ export default function App() {
 
   const handleExportExcel = useCallback(async () => {
     const result = results[activeIdx];
-    if (!result) return;
-    const safeName = toSafeMarkdownBaseName(result.solution.metadata.displayName || result.solution.metadata.uniqueName, 'solution');
+    if (!result || (result.isReport && result.reportKind !== 'installation')) return;
+    const safeName = result.reportKind
+      ? toSafeMarkdownBaseName(result.fileName.replace(/\.md$/i, ''), 'report')
+      : toSafeMarkdownBaseName(result.solution.metadata.displayName || result.solution.metadata.uniqueName, 'solution');
     try {
-      await exportExcel(result.solution, `${safeName}-documentation`, documentContext, { generateMissingDependencies: documentationSettings.generateMissingDependencies });
-      await showNotification('Export Successful', 'Excel workbook exported successfully.', 'success', 3000);
+      if (result.reportKind === 'installation') {
+        if (!result.installationAnalysis) throw new Error('Installation analysis is unavailable for Excel export.');
+        await exportInstallationGuideExcel(result.markdown, safeName, result.installationAnalysis);
+        await showNotification('Export Successful', 'Excel installation guide exported successfully.', 'success', 3000);
+      } else {
+        await exportExcel(result.solution, `${safeName}-documentation`, documentContext, {
+          generateMissingDependencies: documentationSettings.generateMissingDependencies,
+          dependencyContext: result.dependencyContext,
+        });
+        await showNotification('Export Successful', 'Excel workbook exported successfully.', 'success', 3000);
+      }
     } catch (error) {
       console.error('Excel export failed:', error);
       await showNotification('Export Failed', 'Failed to export Excel workbook.', 'error', 3000);
@@ -1321,9 +1164,12 @@ export default function App() {
   const handleExportPdf = useCallback(async (markdown: string, renderedTitle: string, diagramImages: ReadonlyArray<string | null>) => {
     const result = results[activeIdx];
     if (!result) return;
-    const safeName = toSafeMarkdownBaseName(result.solution.metadata.displayName || result.solution.metadata.uniqueName, 'solution');
+    const safeName = result.reportKind
+      ? toSafeMarkdownBaseName(result.fileName.replace(/\.md$/i, ''), 'report')
+      : toSafeMarkdownBaseName(result.solution.metadata.displayName || result.solution.metadata.uniqueName, 'solution');
     try {
-      await exportPdf(markdown, renderedTitle, `${safeName}-${documentView === 'main' ? 'documentation' : documentView}`, diagramImages);
+      await exportPdf(markdown, renderedTitle, result.reportKind && documentView === 'main'
+        ? safeName : `${safeName}-${documentView === 'main' ? 'documentation' : documentView}`, diagramImages);
       await showNotification('Export Successful', 'PDF document exported successfully.', 'success', 3000);
     } catch (error) {
       console.error('PDF export failed:', error);
@@ -1338,7 +1184,10 @@ export default function App() {
     const result = results[activeIdx];
     if (!result) return;
 
-    const reportMarkdown = generateDependencyReportMarkdown(result.solution, { documentContext });
+    const reportMarkdown = generateDependencyReportMarkdown(result.solution, {
+      documentContext,
+      dependencyContext: result.dependencyContext,
+    });
     const safeName = toSafeMarkdownBaseName(
       result.solution.metadata.displayName || result.solution.metadata.uniqueName,
       'solution',
@@ -1368,7 +1217,7 @@ export default function App() {
           fallback,
         );
         const suffix = result.isConsolidated ? '-summary.md' : '-documentation.md';
-        zip.file(`${safeName}${suffix}`, result.markdown);
+        zip.file(result.reportKind ? result.fileName : `${safeName}${suffix}`, result.markdown);
         if (result.diagramsMarkdown) {
           zip.file(`${safeName}-diagrams.md`, result.diagramsMarkdown);
         }
@@ -1376,8 +1225,11 @@ export default function App() {
           zip.file(`${safeName}-diagnostics.md`, result.diagnosticsMarkdown);
         }
 
-        if (includeDependencyReport && !result.isConsolidated) {
-          const reportMarkdown = generateDependencyReportMarkdown(result.solution, { documentContext });
+        if (includeDependencyReport && !result.isConsolidated && !result.isReport) {
+          const reportMarkdown = generateDependencyReportMarkdown(result.solution, {
+            documentContext,
+            dependencyContext: result.dependencyContext,
+          });
           zip.file(`${safeName}-dependency-report.md`, reportMarkdown);
         }
       });
@@ -1422,10 +1274,24 @@ export default function App() {
         if (operationCancelledRef.current) throw new DOMException('Export cancelled.', 'AbortError');
         const title = result.solution.metadata.displayName || result.solution.metadata.uniqueName;
         const safeName = toSafeMarkdownBaseName(title, result.isConsolidated ? 'consolidated' : `solution_${idx + 1}`);
-        const baseName = uniqueName(`${safeName}${result.isConsolidated ? '-summary' : '-documentation'}`);
+        const baseName = uniqueName(result.reportKind
+          ? safeName
+          : `${safeName}${result.isConsolidated ? '-summary' : '-documentation'}`);
 
         if (format === 'xlsx') {
-          zip.file(`${baseName}.xlsx`, createSolutionWorkbook(result.solution, documentContext, { generateMissingDependencies: documentationSettings.generateMissingDependencies }));
+          if (result.isReport) {
+            if (result.reportKind === 'installation') {
+              if (!result.installationAnalysis) throw new Error('Installation analysis is unavailable for Excel export.');
+              zip.file(`${baseName}.xlsx`, await createInstallationGuideWorkbook(result.markdown, result.installationAnalysis));
+            } else {
+              zip.file(`${baseName}.md`, result.markdown);
+            }
+            continue;
+          }
+          zip.file(`${baseName}.xlsx`, await createSolutionWorkbook(result.solution, documentContext, {
+            generateMissingDependencies: documentationSettings.generateMissingDependencies,
+            dependencyContext: result.dependencyContext,
+          }));
           if (result.diagnosticsMarkdown) {
             zip.file(`${uniqueName(`${safeName}-diagnostics`)}.md`, result.diagnosticsMarkdown);
           }
@@ -1504,10 +1370,13 @@ export default function App() {
         if (result.diagnosticsMarkdown) {
           folder?.file(`${safeName}-diagnostics.md`, result.diagnosticsMarkdown);
         }
-        if (includeDependencyReport && !result.isConsolidated) {
+        if (includeDependencyReport && !result.isConsolidated && !result.isReport) {
           folder?.file(
             `${safeName}-dependency-report.md`,
-            generateDependencyReportMarkdown(result.solution, { documentContext }),
+            generateDependencyReportMarkdown(result.solution, {
+              documentContext,
+              dependencyContext: result.dependencyContext,
+            }),
           );
         }
       });
@@ -1685,6 +1554,22 @@ export default function App() {
             </div>
 
             <div className={`${styles.headerGroup} ${styles.headerExportGroup}`} role="group" aria-label="Documentation exports">
+            {hasResults && <details className={styles.headerExportMenu}>
+              <summary className={`${styles.headerBtn} ${styles.headerExportTrigger}`}>
+                <span className={styles.headerExportLabel}>Options</span>
+                <span className={styles.headerDropdownArrow} aria-hidden="true">▼</span>
+              </summary>
+              <div className={styles.headerExportPanel}>
+                <label className={styles.generateToggle}>
+                  <input
+                    type="checkbox"
+                    checked={documentationSettings.generateInstallationGuide}
+                    onChange={() => handleDocumentationSettingsChange({ generateInstallationGuide: !documentationSettings.generateInstallationGuide })}
+                  />
+                  <span>Generate installation guide</span>
+                </label>
+              </div>
+            </details>}
             {hasResults && <details ref={headerExportMenuRef} className={styles.headerExportMenu}>
               <summary className={`${styles.headerBtn} ${styles.headerExportTrigger}`}>
                 <span className={styles.headerExportLabel}>Export</span>
@@ -1767,8 +1652,12 @@ export default function App() {
             activeIndex={activeIdx}
             combinedIndex={combinedResultIndex}
             diagramsAvailable={Boolean(results[combinedResultIndex]?.diagramsMarkdown)}
-            diagramsActive={documentView === 'diagrams'}
+            diagramsActive={documentView === 'diagrams' && activeIdx === combinedResultIndex}
+            reportIndexes={results.flatMap((result, index) => result.reportKind ? [index] : [])}
+            diagnosticsIndexes={results.flatMap((result, index) => result.diagnosticsMarkdown ? [index] : [])}
+            diagnosticsActiveIndex={documentView === 'diagnostics' ? activeIdx : -1}
             onSelectDiagrams={() => handleSelectCompanionDiagrams(combinedResultIndex)}
+            onSelectDiagnostics={handleSelectDiagnostics}
             onSelect={handleSelectResult}
             onReset={handleReset}
           />
@@ -2047,6 +1936,16 @@ export default function App() {
                         <span>Generate Missing Dependencies</span>
                       </label>
                       <p id="missing-dependencies-help" className={styles.optionHint}>List installation/import prerequisites required by components in each individual solution, using its ZIP manifest or solution-specific Dataverse dependency records. Results appear at the end of the document and on related Excel table worksheets; runtime references and other solutions' dependencies are excluded.</p>
+                      <label className={styles.generateToggle}>
+                        <input
+                          type="checkbox"
+                          checked={documentationSettings.generateInstallationGuide}
+                          onChange={() => handleDocumentationSettingsChange({ generateInstallationGuide: !documentationSettings.generateInstallationGuide })}
+                          aria-describedby="installation-guide-help"
+                        />
+                        <span>Generate installation guide</span>
+                      </label>
+                      <p id="installation-guide-help" className={styles.optionHint}>Create one provider-first installation guide for all selected solutions. It is independent of consolidated-document and section-scope settings.</p>
                       {([
                         ['flows', 'Flows and automation'],
                         ['apps', 'Power Apps'],
@@ -2197,11 +2096,19 @@ export default function App() {
             <section
               className={styles.processingSection}
               aria-labelledby="processing-heading"
+              aria-describedby="processing-stage processing-explanation"
               aria-busy="true"
             >
               <h2 id="processing-heading" className={styles.processingHeading}>
                 Processing solutions…
               </h2>
+              <div className={styles.processingStatus}>
+                <span className={styles.viewerLoadingSpinner} aria-hidden="true" />
+                <p id="processing-stage">{statusMsg}</p>
+              </div>
+              <p id="processing-explanation" className={styles.processingExplanation}>
+                Solution percentages show data collection only. Documentation generation and dependency calculations follow.
+              </p>
               <div className={styles.progressList}>
                 {processing.map((entry) => (
                   <div key={entry.fileName} className={styles.progressItem}>
@@ -2266,7 +2173,8 @@ export default function App() {
                     : activeResult.solution.metadata.displayName || activeResult.solution.metadata.uniqueName}
                   onExport={handleExport}
                   onExportHtml={handleExportHtml}
-                  onExportExcel={documentView === 'main' ? handleExportExcel : undefined}
+                  onExportExcel={documentView === 'main'
+                    && (!activeResult.isReport || activeResult.reportKind === 'installation') ? handleExportExcel : undefined}
                   onExportPdf={handleExportPdf}
                   diagramColourTheme={documentationSettings.diagramColourTheme}
                 />
@@ -2341,8 +2249,8 @@ export default function App() {
 
                 {/* Additional local file drop zone when results exist */}
                 {launchMode === 'local' && (
-                  <div className={styles.addMoreSubsection}>
-                    <h4 className={styles.addMoreSubheading}>Add More Solution Files</h4>
+                  <details className={styles.addMoreSubsection}>
+                    <summary className={styles.addMoreSubheading}>Add more solution files</summary>
                     <DropZone
                       key={`add-more-${dropZoneResetToken}`}
                       onFilesSelected={handleFilesSelected}
@@ -2350,7 +2258,7 @@ export default function App() {
                       onQueueChange={setQueuedLocalFiles}
                       showGenerateButton={false}
                     />
-                  </div>
+                  </details>
                 )}
 
                 {/* Additional Dataverse browser when results exist */}

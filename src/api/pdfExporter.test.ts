@@ -77,6 +77,19 @@ describe('Markdown-to-PDF export', () => {
     expect(blob.size).toBeGreaterThan(1000);
   });
 
+  it('uses the accessible diagram title in the PDF caption', async () => {
+    const markdown = '# Guide\n\n```mermaid\nflowchart LR\n  accTitle: Installation dependencies\n  a --> b\n```';
+    const blob = await createRenderedDocumentationPdf(markdown, 'Guide');
+    const raw = Array.from(new Uint8Array(await blob.arrayBuffer()), (byte) => String.fromCharCode(byte)).join('');
+    const streams = [...raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)];
+    const pageText = await Promise.all(streams.map(async (match) => {
+      const compressed = Uint8Array.from(match[1], (character) => character.charCodeAt(0));
+      const decompressed = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate'));
+      return new TextDecoder().decode(await new Response(decompressed).arrayBuffer());
+    })).then((parts) => parts.join('\n'));
+    expect(pageText).toContain('Diagram: Installation dependencies');
+  });
+
   it('embeds a supplied diagram image without throwing', async () => {
     // 1x1 transparent PNG.
     const onePixelPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';

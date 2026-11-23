@@ -21,6 +21,7 @@ import {
   svgToPngDataUrl,
 } from '../../api/documentRendering';
 import { copyToClipboard } from '../../api/toolboxAPI';
+import { mermaidCaption } from '../../utils/mermaidCaption';
 
 export { extractText, slugifyHeading } from '../../api/documentRendering';
 
@@ -208,7 +209,7 @@ export function MarkdownViewer({ markdown, title, onExport, onExportHtml, onExpo
         return <code className={classNameText} {...props}>{children}</code>;
       }
       const src = String(children).replace(/\n$/, '');
-      const cap = src.match(/%%\s*(.+?)\s*%%/)?.[1] ?? 'Diagram';
+      const cap = mermaidCaption(src);
       return <MermaidDiagram chart={src} caption={cap} onRendered={handleDiagramRendered} theme={diagramColourTheme} />;
     },
     h1: makeHeading('h1'),

@@ -34,6 +34,7 @@ import {
   queryDataverse,
   queryMetadataCollection,
   referenceId,
+  runDataverseRequest,
   throwIfDataverseCollectionCancelled,
   warningMessage,
 } from './dataverseClient';
@@ -223,12 +224,12 @@ function optionalNumber(value: unknown, label: string, warnings: string[], integ
 /** Counts unique primary keys. A missing, malformed or limited result is never reported as zero. */
 async function aggregateCount(entity: string, idAttribute: string, filterXml = ''): Promise<number> {
   throwIfDataverseCollectionCancelled();
-  const result = await window.dataverseAPI.fetchXmlQuery(`<fetch aggregate="true">
+  const result = await runDataverseRequest(() => window.dataverseAPI.fetchXmlQuery(`<fetch aggregate="true">
     <entity name="${entity}">
       <attribute name="${idAttribute}" alias="total" aggregate="countcolumn" distinct="true" />
       ${filterXml}
     </entity>
-  </fetch>`);
+  </fetch>`));
   const raw = result.value?.[0]?.total;
   const value = asNumber(isRecord(raw) ? raw.Value ?? raw.value : raw, Number.NaN);
   if (result.value?.length !== 1 || !Number.isSafeInteger(value) || value < 0) {
@@ -362,11 +363,11 @@ function sectionFailed(warnings: string[], section: string, error: unknown): voi
 async function readOrganizationDetail(identity: EnvironmentSetting[], warnings: string[]): Promise<string | undefined> {
   try {
     throwIfDataverseCollectionCancelled();
-    const response = await window.dataverseAPI.execute({
+    const response = await runDataverseRequest(() => window.dataverseAPI.execute({
       operationName: 'RetrieveCurrentOrganization',
       operationType: 'function',
       parameters: { AccessType: "Microsoft.Dynamics.CRM.EndpointAccessType'Default'" },
-    });
+    }));
     const detail = isRecord(response.Detail) ? response.Detail : response;
     const fields: Array<[string, string]> = [
       ['FriendlyName', 'Organisation Name'], ['UniqueName', 'Organisation Unique Name'], ['UrlName', 'URL Name'],
@@ -421,7 +422,7 @@ async function readOrganizationSettings(warnings: string[]): Promise<{ groups: E
 async function readLanguages(baseLanguage: number | undefined, warnings: string[]): Promise<EnvironmentLanguage[]> {
   try {
     throwIfDataverseCollectionCancelled();
-    const response = await window.dataverseAPI.execute({ operationName: 'RetrieveProvisionedLanguages', operationType: 'function' });
+    const response = await runDataverseRequest(() => window.dataverseAPI.execute({ operationName: 'RetrieveProvisionedLanguages', operationType: 'function' }));
     if (!Array.isArray(response.RetrieveProvisionedLanguages)) throw new Error('Dataverse returned no provisioned-language list.');
     const lcids = response.RetrieveProvisionedLanguages.map((value) => asNumber(value, Number.NaN));
     if (lcids.some((lcid) => !Number.isSafeInteger(lcid) || lcid <= 0)) throw new Error('Dataverse returned an invalid language code.');
@@ -669,7 +670,7 @@ export async function collectEnvironmentAppendix(
   const environmentId = await readOrganizationDetail(identity, warnings);
   try {
     throwIfDataverseCollectionCancelled();
-    const version = await window.dataverseAPI.execute({ operationName: 'RetrieveVersion', operationType: 'function' });
+    const version = await runDataverseRequest(() => window.dataverseAPI.execute({ operationName: 'RetrieveVersion', operationType: 'function' }));
     if (asString(version.Version)) identity.push({ name: 'Dataverse Version', value: asString(version.Version) });
   } catch (error) {
     sectionFailed(warnings, 'Dataverse version could not be read', error);

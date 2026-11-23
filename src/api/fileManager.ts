@@ -5,10 +5,11 @@
  */
 
 import { downloadFile } from './toolboxAPI';
-import { createSolutionWorkbook, type ExcelExportOptions } from './excelExporter';
+import { createInstallationGuideWorkbook, createSolutionWorkbook, type ExcelExportOptions } from './excelExporter';
 import { createRenderedDocumentationPdf } from './pdfExporter';
 import type { ParsedSolution } from '../types/solution';
 import type { DocumentContext } from '../generator/markdownGenerator';
+import type { InstallationAnalysis } from '../generator/installationAnalysis';
 
 /**
  * Export markdown content as a file
@@ -42,7 +43,13 @@ export async function exportHtml(content: string, filename: string): Promise<voi
 /** Export a richly formatted workbook containing the solution inventories. */
 export async function exportExcel(solution: ParsedSolution, filename: string, documentContext?: DocumentContext, options: ExcelExportOptions = {}): Promise<void> {
   const safeName = filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`;
-  await downloadFile(createSolutionWorkbook(solution, documentContext, options), safeName, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  await downloadFile(await createSolutionWorkbook(solution, documentContext, options), safeName, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+}
+
+/** Export the generated installation guide as a sectioned Excel workbook. */
+export async function exportInstallationGuideExcel(markdown: string, filename: string, analysis: InstallationAnalysis): Promise<void> {
+  const safeName = filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`;
+  await downloadFile(await createInstallationGuideWorkbook(markdown, analysis), safeName, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 
 /** Export generated documentation as a valid, text-based, searchable PDF file rendered directly from the Markdown source. */

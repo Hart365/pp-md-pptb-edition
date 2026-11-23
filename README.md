@@ -13,11 +13,15 @@ PP-MD generates structured Markdown documentation for Microsoft Power Platform s
 
 - Process exported Power Platform solution ZIP files entirely in the local tool runtime; ZIP data is not uploaded by this tool. Dataverse Connected mode reads selected solution metadata through the active ToolBox connection.
 - Browse, search, sort, filter, refresh, and multi-select solutions from the active Power Platform ToolBox Dataverse connection.
+- Collect up to two selected Dataverse solutions concurrently, with a shared limit of six in-flight Dataverse requests across all collectors. Progress and failures remain per solution; cancellation discards queued requests and waits for active host requests to finish.
+- Parse up to two local solution ZIPs in parallel Web Workers. Generate individual documents in a two-worker pool in both modes, keeping CPU-heavy work off the interface thread. Cross-solution enrichment uses the complete collected solution set; combined documents and the installation guide are built afterward.
+- Changes to document settings and header details also regenerate documentation in workers. Superseded updates are cancelled so older output cannot overwrite newer settings. Workers are embedded in the packaged classic script, require no additional downloads and are terminated on completion or cancellation. If the host blocks workers or worker transport fails, a compatibility-mode warning is shown and unfinished tasks continue locally without rereading Dataverse. Compatibility mode yields between processing stages, but each CPU-heavy stage runs on the interface thread; Dataverse collection remains concurrent.
+- Solution percentages describe collection, not completion of the entire operation. A visible activity indicator and announced stage messages identify document generation, installation-order/dependency/blocker calculations and finalisation after collection reaches 100%.
 - Filter connected solutions by publisher and managed or unmanaged status.
 - Keep connected collection read-only and scoped to the selected solution components through `solutioncomponent` records.
 - Choose solution-only collection, bounded direct-reference enrichment, or **Solution only + environment appendix**. The appendix policy keeps every solution section solution-scoped and always creates the **All Selected Solutions** document (even for one solution), which alone contains the Environment Appendix.
 - The Environment Appendix documents environment identity, organisation settings, Power Platform environment settings (when the connection has the Power Platform API enabled), provisioned languages, currencies, inventory counts, installed solutions, application packages, publishers, and business units. User and team data is reported as counts only; no names, environment-variable values, or secrets are collected. The Excel export adds a matching **Environment** worksheet.
-- Cancel an in-progress ZIP parse or Dataverse collection; outstanding requests stop at the next checkpoint without producing partial documents.
+- Cancel an in-progress ZIP parse, Dataverse collection or document-generation run. Local CPU workers stop immediately; compatibility-mode tasks stop at the next checkpoint, and active Dataverse host requests finish before collection stops. Completed solution models from a cancelled collection can still produce complete documents; cancelling document generation retains previously generated documents without publishing partial output.
 - Page FetchXML in 5,000-record batches (up to 100,000 rows), cap OData at 5,000 rows, and batch selected-table metadata lookups with explicit safety limits.
 - Treat unavailable optional modern-artefact endpoints as capability gaps without failing the rest of the document.
 - Dataverse Connected mode retrieves solution-scoped global option sets, including option labels, numeric values, descriptions, and colours, and selected email-template metadata without retrieving template bodies.
@@ -31,11 +35,12 @@ PP-MD generates structured Markdown documentation for Microsoft Power Platform s
 - Connection references, environment variables, SharePoint references, offline profiles, component dependencies, and Dataverse enrichment indicators.
 - Site maps with text navigation and top-down hierarchical Mermaid diagrams, image-column and table-image configurations, and metadata-backed extended solution-component records.
 - Individual solution documents plus a complete **All Selected Solutions** document generated from the same normalised model.
-- Mermaid ERDs and architecture diagrams, with companion diagram documents for consolidated or structurally complex output.
+- One optional **Solution Installation Guide** for all selected solutions, with provider-first ordering, readiness layers, cycle and blocker evidence, target-environment checks, and dependency verification notes.
+- Mermaid ERDs, documented-component inventory charts, and static reference diagrams, with companion diagram documents for consolidated or structurally complex output. Recorded references are not inferred runtime architecture or execution order.
 
 ### Generation, viewing, and configuration
 
-- Configure document context, section scope, table metadata columns, security-role filters, diagram detail, diagram colour theme, and dependency reports.
+- Configure document context, section scope, table metadata columns, security-role filters, diagram detail, diagram colour theme, per-solution dependency reports, and the optional installation guide.
 - Save reusable configuration presets through ToolBox settings with a local-development fallback.
 - View sanitised GitHub Flavored Markdown as rendered content or raw source.
 - Import existing Markdown, search within rendered documents, copy Markdown, and follow generated table-of-contents and Back to Top links.
@@ -48,7 +53,7 @@ PP-MD generates structured Markdown documentation for Microsoft Power Platform s
 - Export the active document as Markdown, standalone sanitised HTML, searchable text-based PDF, or a styled Excel workbook.
 - Embed rendered Mermaid diagrams in PDF output and fall back to readable diagram source when an image is unavailable.
 - Preserve PDF pagination, headings, paragraphs, lists, tables, code blocks, links, and font-safe replacements for unsupported symbols.
-- Export all Markdown documents, companion diagrams, diagnostics, and optional dependency reports in a ZIP archive.
+- Export all Markdown documents, companion diagrams, diagnostics, and the optional installation guide and dependency reports in a ZIP archive.
 - Export documents by category with organised folders for individual and consolidated output.
 - Batch export every generated document as HTML, PDF, or Excel in a single ZIP archive.
 - Diagnostics are separate HTML/PDF documents in rendered batch exports and separate Markdown files alongside Excel workbooks. They can also be viewed and exported individually using **Diagnostics**.
@@ -71,7 +76,7 @@ This README is aligned to metadata in package.json used by Power Platform ToolBo
 | --- | --- |
 | name | @hart365/pp-md-pptb-edition |
 | displayName | PP-MD Power Platform Markdown Document Generator |
-| version | 1.2.2 |
+| version | 1.2.3 |
 | description | Generate Power Platform documentation from either Solution ZIP files or direct Dataverse connection |
 | icon | icons/pp-md.svg |
 | configurations.repository | https://github.com/Hart365/pp-md-pptb-edition |
@@ -134,34 +139,65 @@ When **Metadata Source** is enabled, each table identifies its origin as **Datav
 ### Viewer controls
 
 The viewer supports rendered Markdown, raw Markdown, in-document search, copy, internal heading navigation, Mermaid diagrams, companion diagram documents, and responsive export menus. The **All Selected Solutions** entry is a full consolidated document, not just a summary.
+Diagrams retain their selected Mermaid theme's background in the viewer, standalone HTML and PDF images, independently of the surrounding app theme.
 
 During generation and batch exports, a red **Cancel** button aligns with the header action groups and remains available when the narrow-screen toolbar menu is closed. Its text, border, and focus colours are contrast-checked in both themes.
 
 The **Create Consolidated Document (2+ solutions)** option is on by default. When two or more solutions are selected, PP-MD creates one consolidated document that collates every selected solution. It appears in its own **Consolidated** section at the top of the sidebar, alongside the individual solution documents. Clear the option to create only the individual documents.
 
-### Missing dependencies
+### Import dependency reports
 
-Enable **Generate Missing Dependencies** under **Documentation Options** to append a **Missing Dependencies** section to the document. The option is off by default and lists only installation/import prerequisites required by components packaged in that individual solution.
+Enable **Generate Missing Dependencies** under **Documentation Options** to add an **Import Dependencies** report to each solution document. The setting is off by default. Local runs use the ZIP's `SolutionManifest/MissingDependencies` records; connected runs call Dataverse `RetrieveMissingDependencies` with the individual solution's unique name.
 
-- Local runs use only the ZIP's `SolutionManifest/MissingDependencies` records. Connected runs call Dataverse `RetrieveMissingDependencies` with that solution's unique name.
-- Runtime references, environment-wide table columns and relationships, peer gap-fill metadata, and dependencies belonging to other solutions are not used to infer import prerequisites.
-- Lists the dependent item, its type, the required component and type, associated tables, and source solution. Component IDs are retained when a friendly name cannot be resolved.
-- A successful empty result is reported explicitly. Collection failures or uncollected dependencies are marked as incomplete, not silently replaced with inferred references or a "no dependencies" message.
-- Excel exports include a separate **Missing Dependencies** table below the columns on each individual table worksheet, separated by a blank row. Only references associated with that table appear there; dependencies without a table association remain in the document-wide section. The option applies to individual and batch Excel exports.
-- Consolidated documents retain each individual solution's installation requirements and identify the source solution. Selecting another solution does not remove an individual solution's prerequisites.
+Each declared prerequisite is classified as **Included in this solution**, **Provided by selected solution**, **Standard platform component**, **Target environment prerequisite**, or **Missing**. Matching uses component IDs and typed component identities; standard Dataverse and Microsoft-owned components are distinguished from custom dependencies. The report identifies the dependent item, required component and type, owner/provider, classification, and action or evidence.
 
-These prerequisites may already be installed in the target environment. The report describes what each solution needs to install/import, not whether a particular target environment can currently satisfy those requirements. Regenerate the documentation from the ZIP or connection to refresh the authoritative dependency results.
+- Runtime references, environment-wide columns and relationships, peer gap-fill metadata, and dependencies declared by other solutions are not used to infer import prerequisites.
+- Successful empty results are stated explicitly. Uncollected or incomplete results are marked as unavailable; raw collection errors remain in **Diagnostics**.
+- Excel exports add an **Import Dependencies** table with classification and detail columns below the columns on each individual table worksheet. Only dependencies associated with that table appear on that worksheet; the document report covers all declared prerequisites.
+- Consolidated documents retain each individual solution's declared prerequisites and source identity.
+
+### Solution Installation Guide
+
+Enable **Generate installation guide** in the header's **Options** menu or under **Documentation Options**. It is off by default and is saved with reusable configuration presets. The guide covers the full set of selected solutions and is independent of consolidated-document and section-scope settings.
+
+The guide deduplicates identical solution identities, checks declared solution and component prerequisites against the selected solutions, and orders selected providers before consumers. It blocks solutions when a prerequisite is missing, the manifest is incomplete, a selected version does not satisfy the declared minimum, or a cycle prevents a safe order. Standard platform components and Microsoft or managed-application prerequisites are listed for target-environment verification rather than reported as missing. Email-template table/column references can inform ordering but are explicitly marked as inferred, not declared import dependencies.
+
+The guide opens with a linked **Table of Contents** covering only the sections present, and each section ends with a **Back to Top** link. The **Installation Order** table shows the step number of every prerequisite solution. **Dependencies Provided by Selected Solutions** lists one row per consumer/provider pair with a status: **✅ Resolved by installation order** when the provider's numbered step precedes the consumer's (or a note when the consumer is blocked for other reasons), or **⛔ Blocker** when the provider is blocked or the two solutions depend on each other. Blockers are listed first and counted in the Summary.
+
+**Dependency Readiness Layers** group unblocked solutions by their selected prerequisites, starting at layer 0. Layers explain dependency structure only: import the numbered solutions sequentially and wait for each import to finish. When **Generate Diagrams** is enabled, the guide also provides provider-to-consumer dependency, readiness, cycle-impact and blocker/source-evidence views. Line styles and labels distinguish declared solution and component prerequisites, inferred template references, target checks and source membership. Diagrams respect the companion-document option and automatic splitting for complex documents; full evidence remains in the guide's text tables. Large graphs are split into bounded parts and explicitly report any omitted parts.
+
+Missing-component rows include the table, column, schema/logical name, display label and component ID where supplied. Connection-reference lookups retrieve logical and display names separately; an unavailable logical name is reported rather than replaced with the display label. In connected mode, collection searches **all accessible environment solutions**, including unselected managed and unmanaged solutions, regardless of solution-browser filters. Only the selected solutions have their own missing dependencies checked; other solutions are searched as potential providers. Queries use bounded batches by required component ID and numeric type, plus parent-table IDs for table subcomponents. If only a table logical name is available, metadata resolves its ID first.
+
+The guide's **Found in** column lists matching solution friendly/unique names, versions and managed state, and flags table-shell-only membership. It also finds columns, relationships, keys, forms, views and charts included through a parent table with explicit **Include Subcomponents** behaviour (`rootcomponentbehavior = 0`), even without a direct child membership row. For relationships, both related tables are checked using their typed Dataverse metadata. These matches identify the table and inclusion evidence; tables with selected subcomponents (`1`) or shell-only inclusion (`2`) do not implicitly supply children. A direct child membership takes precedence over table-based evidence for the same solution.
+
+The **Source Environment Dependency Search** audit lists every declared prerequisite of the selected solutions, its classification and found locations, including prerequisites already resolved by selected solutions or classified as environment/platform components. It distinguishes complete, partial, unavailable, unsupported and unsearched records. Partial results retain known direct matches but indicate that an unresolved parent table or failed parent-membership query could hide other providers; failure details remain in **Diagnostics**. Active/Default are labelled source containers rather than installation packages. ZIP-only input does not perform this search; regenerate through the Dataverse connection to locate source solutions.
+
+The **Circular Dependencies** section lists each cycle's consumer, provider, dependent component and required component/schema/ID, distinguishing component evidence from solution-level declarations. For example, it can show one solution requiring another's column while that solution requires the first solution's table. Connected matching uses the actual typed solution-component inventory rather than environment-expanded documentation metadata, distinguishes table shells from full definitions, and honours explicit include-all-subcomponents behaviour for table children. Consumers that only depend on a cycle remain blocked but are not labelled cycle members.
+
+The guide is generated from ZIP and collected metadata; source-environment membership is a way to locate components for investigation/export, not proof of export contents, compatible package ownership, or installation in the target environment. Implicit table matches require an identifiable table parent and explicit inclusion behaviour; missing parent metadata and components included through other kinds of parent are not inferred. A complete empty result means no matching membership was visible under the current permissions, not proof of absence from the environment. Found solutions outside the selection do not silently unblock imports or enter the order. Select/export the appropriate prerequisites, break cycles (for example with an earlier shared base solution), regenerate, and verify target prerequisites and import compatibility before deployment.
 
 ## Export Formats
 
 - **Markdown**: the active document as `.md`.
 - **HTML**: sanitised rendered content as a standalone `.html` file.
 - **PDF**: a valid generated `.pdf` file with headings, tables represented as readable text, pagination, and safe font-compatible text.
-- **Excel**: a styled `.xlsx` workbook with Overview, Tables, Relationships, Processes, Apps, Integration, Security, Automation, Global Option Sets, and Solution Components sheets, plus one sheet per table (named by the table's display name) listing its columns. Table names on the Tables sheet link to their column sheets, every sheet is sorted alphabetically on its first column, and any document header details you enter appear at the top of the Overview sheet. Each table sheet starts with a `Display Name (schema_name)` title and a **Back to Tables** link, lists Display Name then Schema Name first, and includes lookup targets and option set values. Description columns wrap text.
-- **All Markdown**: a ZIP containing generated documents, companion diagrams, and optional dependency reports.
+- **Excel**: individual solution documents export as a styled `.xlsx` workbook with Overview, Tables, Relationships, Processes, Apps, Integration, Security, Automation, Global Option Sets, and Solution Components sheets, plus one sheet per table (named by the table's display name) listing its columns. The Solution Installation Guide exports individually as a sectioned workbook, with guide tables plus structured **Installation Nodes**, **Dependency Edges**, **Cycle Membership**, **Readiness Data**, **Blocker Details**, **Dependency Evidence**, **Target Prerequisites**, and **Source Membership** worksheets. The individual and batch workbooks use the same installation analysis as the guide; they contain evidence tables and native dashboard charts rather than diagram images or Mermaid source. Table names on the Tables sheet link to their column sheets, every solution workbook sheet is sorted alphabetically on its first column, and any document header details you enter appear at the top of the Overview sheet. Each table sheet starts with a `Display Name (schema_name)` title and a **Back to Tables** link, lists Display Name then Schema Name first, and includes lookup targets and option set values. Description columns wrap text.
+- **All Markdown**: a ZIP containing generated documents, companion diagrams, diagnostics, and any generated installation guide.
 - **By Category**: a ZIP containing category folders for individual solutions and the consolidated document.
+- **Batch HTML/PDF**: a ZIP containing rendered versions of generated documents, including the installation guide when enabled.
+- **Batch Excel**: a ZIP containing solution workbooks, the installation guide workbook when enabled, and Markdown reports that do not have a workbook worksheet.
 
 Excel table worksheets show General, Data and tracking, Make this table an option when, and Rows in this table metadata side by side above the column list. Headers use a charcoal-and-grey palette, with bold grey label cells, white value cells, and thin grey borders. Label/value pairs wrap within each section; unavailable values retain amber highlighting and include the reason they could not be retrieved.
+
+The installation workbook combines the introduction and a linked **Table of Contents** on **Overview**. Every worksheet, including **Text Continuations**, has a **Back to Contents** link in cell E1. Markdown-only **Back to Top** links are omitted. Guide worksheets use the shared heading, link and data-header palette, wrapped text, readable column widths and frozen titles or table headers; guide data cells are not merged. Narrative tables retain their installation/evidence order, while structured evidence sheets sort on their first column.
+
+Non-empty datasets in both solution and installation workbooks are native, filterable Excel Tables with unique workbook-wide names prefixed `table_`. Separate tables on the same worksheet have independent filters. Column headers are non-empty, case-insensitively unique and limited to Excel's 255 characters; duplicate or blank headers receive distinct labels. Empty datasets retain their headers without inventing records.
+
+Installation workbooks with analysis include a **Dashboard** with selected/ready/blocked counts, dependency evidence and distinct provider-consumer counts, cycles and target prerequisite checks. Each figure includes a next action and a link to its detailed worksheet; the first five safe import steps show their prerequisites. Horizontal bar charts compare readiness, blocker categories and prerequisite impact; a column chart shows ready solutions in dependency-depth order. Every chart has worksheet-backed series names, visible category labels, axis titles, numeric labels, descriptive alternative text and an equivalent visible data table. Charts show at most the first 12 readiness layers and the 10 providers with most direct dependent solutions; the source tables remain complete. Blocker categories count distinct solutions per category and may overlap. Provider impact counts distinct direct consumers, not transitive dependencies. Readiness layers describe dependency depth, not permission to import in parallel. **Ready** means orderable within the selected set, not verified compatibility or availability in the target environment.
+
+Where an exported table has a dedicated Managed/Unmanaged column, solution names and versions do not repeat that status. Narrative evidence retains management information when no separate column supplies it.
+
+Excel limits text to 32,767 characters per cell. Longer values retain their first part in the original cell, with a comment identifying a **Text Continuations** worksheet containing the complete text in numbered parts. Source links allow navigation back to the original cells; cells without an existing link also link to their continuation parts. This applies to individual and batch solution and installation-guide workbooks.
 
 ## Accessibility
 
@@ -200,7 +236,7 @@ For implementation details, see the [codebase guide](docs/codebase-guide.md) and
 
 Prerequisites:
 
-- Node.js 20+
+- Node.js 22.12+ (required by Mermaid 12 for development builds)
 - npm
 
 Commands:

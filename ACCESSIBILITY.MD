@@ -42,6 +42,10 @@ Markdown or HTML export may be a more useful starting point, depending on your t
 
 Wide metadata tables and complex diagrams can be difficult to navigate or magnify. Excel exports and generated HTML haven't been comprehensively verified with assistive technology. Imported Markdown and descriptions from your solution can also bring their own Accessibility problems.
 
+Excel datasets use named, filterable Tables with explicit, unique column headers. Installation-guide workbooks include linked contents on Overview and a consistent **Back to Contents** link in E1 on every worksheet, without merged guide data cells. Dashboard charts include descriptive alternative text, worksheet-backed series names, visible category labels, axis titles, numeric labels and equivalent visible tables; no status depends on colour alone. Linked next actions and ordered import steps provide non-chart navigation. Automated exporter tests check saved text colours against the WCAG AA 4.5:1 threshold and chart marks against 3:1, as well as navigation targets, table structure and chart data.
+
+These checks do not establish WCAG conformance for a workbook. Before distributing an export, run Excel's Accessibility Checker and verify keyboard-only contents/return navigation, table-header announcements, chart alternatives and reading order with Excel and a Windows screen reader. Check magnification and high-contrast settings too; long cell text may require the formula bar or Text Continuations. These Excel/assistive-technology checks still require manual verification.
+
 ### Power Platform ToolBox and assistive technology
 
 PP-MD runs inside Power Platform ToolBox (PPTB). Host navigation, connection screens, and file dialogs are also part of your experience, even where this project doesn't control them.

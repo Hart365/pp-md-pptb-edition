@@ -25,8 +25,16 @@ export interface SolutionSidebarProps {
   diagramsAvailable?: boolean;
   /** Whether the companion diagrams document is active. */
   diagramsActive?: boolean;
+  /** Result indexes for standalone diagnostic/dependency reports. */
+  reportIndexes?: number[];
+  /** Result indexes that have a separate diagnostics document. */
+  diagnosticsIndexes?: number[];
+  /** Result index whose diagnostics document is being viewed, or -1. */
+  diagnosticsActiveIndex?: number;
   /** Callback when the companion diagrams document is selected. */
   onSelectDiagrams?: () => void;
+  /** Callback when a diagnostics document is selected. */
+  onSelectDiagnostics?: (index: number) => void;
   /** Callback when the user selects a solution */
   onSelect: (index: number) => void;
   /** Callback to clear all solutions and return to the drop zone */
@@ -42,11 +50,22 @@ export function SolutionSidebar({
   combinedIndex = -1,
   diagramsAvailable = false,
   diagramsActive = false,
+  reportIndexes = [],
+  diagnosticsIndexes = [],
+  diagnosticsActiveIndex = -1,
   onSelectDiagrams,
+  onSelectDiagnostics,
   onSelect,
   onReset,
 }: SolutionSidebarProps) {
   if (solutions.length === 0) return null;
+  const reportIndexSet = new Set(reportIndexes);
+  const diagnostics = onSelectDiagnostics ? diagnosticsIndexes.filter((index) => solutions[index]) : [];
+  const isMainActive = (index: number) => activeIndex === index && diagnosticsActiveIndex !== index
+    && !(diagramsActive && index === combinedIndex);
+  const diagnosticsLabel = (index: number) => index === combinedIndex
+    ? 'All Selected Solutions'
+    : solutions[index].metadata.displayName || solutions[index].metadata.uniqueName || 'Report';
 
   return (
     <nav
@@ -74,9 +93,9 @@ export function SolutionSidebar({
           <p className={styles.combinedTitle}>Consolidated</p>
           <button
             type="button"
-            className={[styles.item, styles.combinedItem, activeIndex === combinedIndex ? styles.active : ''].filter(Boolean).join(' ')}
+            className={[styles.item, styles.combinedItem, isMainActive(combinedIndex) ? styles.active : ''].filter(Boolean).join(' ')}
             onClick={() => onSelect(combinedIndex)}
-            aria-current={activeIndex === combinedIndex ? 'page' : undefined}
+            aria-current={isMainActive(combinedIndex) ? 'page' : undefined}
             aria-label="View combined documentation for all selected solutions"
           >
             <span className={styles.solIcon} aria-hidden="true">🧩</span>
@@ -97,12 +116,44 @@ export function SolutionSidebar({
         </div>
       )}
 
+      {(reportIndexes.some((index) => solutions[index]) || diagnostics.length > 0) && (
+        <div className={styles.combinedLinkPanel} aria-label="Diagnostics and Dependencies">
+          <p className={styles.combinedTitle}>Diagnostics and Dependencies</p>
+          {reportIndexes.filter((index) => solutions[index]).map((index) => (
+            <button
+              key={`report-${index}`}
+              type="button"
+              className={[styles.item, styles.combinedItem, isMainActive(index) ? styles.active : ''].filter(Boolean).join(' ')}
+              onClick={() => onSelect(index)}
+              aria-current={isMainActive(index) ? 'page' : undefined}
+              aria-label={`View ${solutions[index].metadata.displayName || 'diagnostic or dependency report'}`}
+            >
+              <span className={styles.solIcon} aria-hidden="true">📋</span>
+              <span className={styles.solName}>{solutions[index].metadata.displayName || 'Report'}</span>
+            </button>
+          ))}
+          {diagnostics.map((index) => (
+            <button
+              key={`diagnostics-${index}`}
+              type="button"
+              className={[styles.item, styles.combinedItem, diagnosticsActiveIndex === index ? styles.active : ''].filter(Boolean).join(' ')}
+              onClick={() => onSelectDiagnostics?.(index)}
+              aria-current={diagnosticsActiveIndex === index ? 'page' : undefined}
+              aria-label={`View diagnostics for ${diagnosticsLabel(index)}`}
+            >
+              <span className={styles.solIcon} aria-hidden="true">🩺</span>
+              <span className={styles.solName}>Diagnostics: {diagnosticsLabel(index)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Solution list */}
       <ul className={styles.list} role="list">
         {solutions.map((sol, idx) => {
-          if (idx === combinedIndex) return null;
+          if (idx === combinedIndex || reportIndexSet.has(idx)) return null;
 
-          const isActive  = idx === activeIndex;
+          const isActive  = isMainActive(idx);
           const itemClass = [styles.item, isActive ? styles.active : ''].filter(Boolean).join(' ');
 
           return (
@@ -130,7 +181,7 @@ export function SolutionSidebar({
       </ul>
 
       {/* Summary counts */}
-      {solutions[activeIndex] && (
+      {solutions[activeIndex] && !reportIndexSet.has(activeIndex) && (
         <div className={styles.summaryPanel} aria-label="Active solution component counts">
           <p className={styles.summaryTitle}>Components</p>
           <dl className={styles.summaryList}>

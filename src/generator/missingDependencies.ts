@@ -1,18 +1,39 @@
 import type { MissingDependency, ParsedSolution } from '../types/solution';
 import { solutionComponentTypeName } from '../dataverse/componentTypes';
 
-export const MISSING_DEPENDENCIES_NOTE = 'These are installation/import prerequisites declared for components in this solution but not packaged in that solution. Results come only from the solution ZIP MissingDependencies manifest or the solution-specific Dataverse RetrieveMissingDependencies response, not inferred runtime references. They may already exist in the target environment.';
+export const MISSING_DEPENDENCIES_NOTE = 'Import dependencies are classified against this solution, the other selected solutions, standard platform components and Microsoft solutions. Only items classified as “Missing” are absent from all of these. Results come from the solution ZIP MissingDependencies manifest or the solution-specific Dataverse RetrieveMissingDependencies response, not inferred runtime references.';
 
 const normalize = (value: string) => value.trim().replace(/^\{|\}$/g, '').toLowerCase();
 
-export function dependencyComponentType(type: number): string {
+export function isTableSubcomponent(dependency: MissingDependency): boolean {
+  return dependency.requiredComponentType === undefined
+    ? ['Column', 'Relationship', 'Entity Key', 'Form', 'View', 'Chart'].includes(dependency.requiredType)
+    : [2, 3, 10, 14, 24, 26, 59, 60].includes(dependency.requiredComponentType);
+}
+
+export function dependencyComponentType(type: number | string): string {
+  const textLabels: Record<string, string> = {
+    connectionreference: 'Connection Reference',
+    environmentvariabledefinition: 'Environment Variable',
+    environmentvariablevalue: 'Environment Variable Value',
+    settingdefinition: 'Setting Definition',
+    appsetting: 'App Setting',
+  };
+  if (typeof type === 'string') {
+    const text = type.trim();
+    const known = textLabels[text.toLowerCase()];
+    if (known) return known;
+    if (!/^\d+$/.test(text)) return text || 'Component (unknown type)';
+    type = Number(text);
+  }
   const dependencyLabels: Record<number, string> = {
-    1: 'Table', 2: 'Column', 9: 'Global Option Set', 10: 'Relationship',
+    1: 'Table', 2: 'Column', 3: 'Relationship', 9: 'Global Option Set', 10: 'Relationship',
     20: 'Security Role', 24: 'Form', 26: 'View', 29: 'Process', 31: 'Report',
-    36: 'Email Template', 60: 'Form', 61: 'Web Resource', 80: 'App',
+    36: 'Email Template', 59: 'Chart', 60: 'Form', 61: 'Web Resource', 62: 'Site Map', 66: 'Custom Control',
+    68: 'Custom Control Default Config', 70: 'Field Security Profile', 80: 'App',
     90: 'Plugin Type', 91: 'Plugin Assembly', 92: 'Plugin Step',
     161: 'Offline Profile', 300: 'App', 371: 'Connector', 372: 'Connector',
-    380: 'Environment Variable', 10039: 'Connection Reference',
+    380: 'Environment Variable', 381: 'Environment Variable Value', 10039: 'Connection Reference',
   };
   return dependencyLabels[type] ?? solutionComponentTypeName(type);
 }

@@ -13,7 +13,7 @@ import {
 } from '../types/solution';
 import {
   DataverseResultLimitError, asArray, asBoolean, asNumber, asOptionalBoolean, asString, escapeXml,
-  fetchXmlQuery, getLabel,
+  fetchXmlQuery, getLabel, isCollectionCancelledError, runDataverseRequest, waitForDataverseOperations,
 } from './dataverseClient';
 
 /** Concurrent table-metadata reads; kept low to respect Dataverse service protection limits. */
@@ -75,11 +75,12 @@ export function normalizeOwnershipType(value: unknown): EntityDefinition['owners
 
 export async function fetchEntityMetadata(logicalName: string): Promise<Record<string, unknown>> {
   try {
-    return await window.dataverseAPI.getEntityMetadata(
+    return await runDataverseRequest(() => window.dataverseAPI.getEntityMetadata(
       logicalName, true, [...ENTITY_PROPERTIES, ...EXTENDED_ENTITY_PROPERTIES],
-    ) as Record<string, unknown>;
-  } catch {
-    return await window.dataverseAPI.getEntityMetadata(logicalName, true, [...ENTITY_PROPERTIES]) as Record<string, unknown>;
+    )) as Record<string, unknown>;
+  } catch (error) {
+    if (isCollectionCancelledError(error)) throw error;
+    return await runDataverseRequest(() => window.dataverseAPI.getEntityMetadata(logicalName, true, [...ENTITY_PROPERTIES])) as Record<string, unknown>;
   }
 }
 
@@ -142,8 +143,8 @@ export async function getEntityLogicalNamesForSolution(solutionId: string): Prom
   const entities: Array<{ MetadataId: string; LogicalName: string; IsIntersect?: boolean }> = [];
   for (let index = 0; index < ids.length; index += ENTITY_METADATA_BATCH_SIZE) {
     const batch = ids.slice(index, index + ENTITY_METADATA_BATCH_SIZE);
-    const metadata = await Promise.all(batch.map((id) => (
-      window.dataverseAPI.getEntityMetadata(id, false, ['MetadataId', 'LogicalName', 'IsIntersect'])
+    const metadata = await waitForDataverseOperations(batch.map((id) => (
+      runDataverseRequest(() => window.dataverseAPI.getEntityMetadata(id, false, ['MetadataId', 'LogicalName', 'IsIntersect']))
     )));
     entities.push(...metadata);
   }
@@ -175,17 +176,18 @@ export const OPTION_SET_ATTRIBUTE_TYPES = [
 export async function queryTypedAttributes(logicalName: string, typeName: string, query: string): Promise<Record<string, unknown>[]> {
   try {
     const escaped = logicalName.replace(/'/g, "''");
-    const result = await window.dataverseAPI.queryData(
+    const result = await runDataverseRequest(() => window.dataverseAPI.queryData(
       `EntityDefinitions(LogicalName='${escaped}')/Attributes/Microsoft.Dynamics.CRM.${typeName}?${query}`,
-    );
+    ));
     return asArray<Record<string, unknown>>(result?.value);
-  } catch {
+  } catch (error) {
+    if (isCollectionCancelledError(error)) throw error;
     return [];
   }
 }
 
 export async function fetchTypedAttributeDetails(logicalName: string): Promise<TypedAttributeDetails> {
-  const [lookupRows, ...optionSetRows] = await Promise.all([
+  const [lookupRows, ...optionSetRows] = await waitForDataverseOperations([
     queryTypedAttributes(logicalName, 'LookupAttributeMetadata', '$select=LogicalName,Targets'),
     ...OPTION_SET_ATTRIBUTE_TYPES.map((typeName) => (
       queryTypedAttributes(logicalName, typeName, '$select=LogicalName&$expand=OptionSet,GlobalOptionSet($select=Name)')
@@ -231,11 +233,11 @@ export function lookupTargetsFromRelationships(logicalName: string, manyToOne: R
 
 export async function buildEntityDefinition(logicalName: string): Promise<EntityDefinition> {
   const metadata = await fetchEntityMetadata(logicalName);
-  const [attributesResponse, oneToManyResponse, manyToOneResponse, manyToManyResponse, typedDetails] = await Promise.all([
+  const [attributesResponse, oneToManyResponse, manyToOneResponse, manyToManyResponse, typedDetails] = await waitForDataverseOperations([
     // Only request properties that are valid for base AttributeMetadata.
     // Type-specific properties (for example MaxLength on StringAttributeMetadata)
     // can break this endpoint when requested against the base type.
-    window.dataverseAPI.getEntityRelatedMetadata(logicalName, 'Attributes', [
+    runDataverseRequest(() => window.dataverseAPI.getEntityRelatedMetadata(logicalName, 'Attributes', [
       'MetadataId',
       'LogicalName',
       'DisplayName',
@@ -247,29 +249,32 @@ export async function buildEntityDefinition(logicalName: string): Promise<Entity
       'IsAuditEnabled',
       'IsValidForAdvancedFind',
       'IsSecured',
-    ]),
-    window.dataverseAPI.getEntityRelatedMetadata(logicalName, 'OneToManyRelationships', [
+    ])),
+    runDataverseRequest(() => window.dataverseAPI.getEntityRelatedMetadata(logicalName, 'OneToManyRelationships', [
+      'MetadataId',
       'SchemaName',
       'ReferencedEntity',
       'ReferencingEntity',
       'ReferencingAttribute',
       'ReferencedAttribute',
       'CascadeConfiguration',
-    ]),
-    window.dataverseAPI.getEntityRelatedMetadata(logicalName, 'ManyToOneRelationships', [
+    ])),
+    runDataverseRequest(() => window.dataverseAPI.getEntityRelatedMetadata(logicalName, 'ManyToOneRelationships', [
+      'MetadataId',
       'SchemaName',
       'ReferencedEntity',
       'ReferencingEntity',
       'ReferencingAttribute',
       'ReferencedAttribute',
       'CascadeConfiguration',
-    ]),
-    window.dataverseAPI.getEntityRelatedMetadata(logicalName, 'ManyToManyRelationships', [
+    ])),
+    runDataverseRequest(() => window.dataverseAPI.getEntityRelatedMetadata(logicalName, 'ManyToManyRelationships', [
+      'MetadataId',
       'SchemaName',
       'Entity1LogicalName',
       'Entity2LogicalName',
       'IntersectEntityName',
-    ]),
+    ])),
     fetchTypedAttributeDetails(logicalName),
   ]);
 
@@ -325,6 +330,7 @@ export async function buildEntityDefinition(logicalName: string): Promise<Entity
     referencedEntity: string,
     referencingEntity: string,
   ): EntityRelationship => ({
+    metadataId: asString(relationship.MetadataId) || undefined,
     name: asString(relationship.SchemaName),
     type,
     referencedEntity,
@@ -350,6 +356,7 @@ export async function buildEntityDefinition(logicalName: string): Promise<Entity
       asString(relationship.ReferencingEntity),
     )),
     ...asArray<Record<string, unknown>>(manyToManyResponse.value).map((relationship) => ({
+      metadataId: asString(relationship.MetadataId) || undefined,
       name: asString(relationship.SchemaName),
       type: 'ManyToMany' as const,
       referencedEntity: asString(relationship.Entity1LogicalName),
@@ -361,6 +368,7 @@ export async function buildEntityDefinition(logicalName: string): Promise<Entity
   return {
     name: logicalName,
     logicalName,
+    metadataId: asString(metadata.MetadataId) || undefined,
     displayName: getLabel(metadata.DisplayName, logicalName),
     description: getLabel(metadata.Description),
     objectTypeCode: metadata.ObjectTypeCode ? asNumber(metadata.ObjectTypeCode) : undefined,

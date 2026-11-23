@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
+import { mermaidCaption } from '../utils/mermaidCaption';
 import type {
   Blockquote,
   Code,
@@ -434,7 +435,7 @@ function drawCodeBlock(ctx: Ctx, node: Pick<Code, 'lang' | 'value'>) {
 }
 
 function drawMermaidBlock(ctx: Ctx, source: string) {
-  const caption = source.match(/%%\s*(.+?)\s*%%/)?.[1] ?? 'Diagram';
+  const caption = mermaidCaption(source);
   const image = ctx.diagramImages[ctx.diagramIndex] ?? null;
   ctx.diagramIndex += 1;
 

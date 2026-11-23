@@ -16,6 +16,126 @@ const columnEntity: EntityDefinition = {
 };
 
 describe('complete connected component coverage', () => {
+  it('retains common component IDs and table-shell evidence even when separately documented types are filtered out', async () => {
+    const inventory = [
+      { componenttype: 1, objectid: guid(1), rootcomponentbehavior: 0 },
+      { componenttype: 1, objectid: guid(2), rootcomponentbehavior: 2 },
+      { componenttype: 60, objectid: guid(3) },
+      { componenttype: 29, objectid: guid(4) },
+    ];
+    installApi({ fetchXmlQuery: vi.fn(async () => ({ value: inventory })) });
+    const warnings: string[] = [];
+    const result = await fetchSolutionComponentDetails('selected', [], warnings);
+    expect(result.componentInventory).toEqual(inventory.map((row) => ({
+      componentType: row.componenttype, objectId: row.objectid,
+      ...(row.rootcomponentbehavior !== undefined ? { rootComponentBehavior: row.rootcomponentbehavior } : {}),
+    })));
+    expect(result.solutionComponents).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('documents entity relationships from table metadata or RelationshipDefinitions instead of reporting them as undocumented', async () => {
+    const inventory = [10, 11, 12, 13, 14].map((value) => ({ componenttype: 10, objectid: guid(value) }));
+    const caseTable: EntityDefinition = {
+      name: 'new_case', logicalName: 'new_case', isCustom: true, attributes: [],
+      relationships: [
+        { metadataId: guid(10), name: 'new_case_task', type: 'OneToMany', referencedEntity: 'new_case', referencingEntity: 'new_task' },
+        { metadataId: `{${guid(11).toUpperCase()}}`, name: 'lk_new_case_createdby', type: 'ManyToOne', referencedEntity: 'systemuser', referencingEntity: 'new_case', referencingAttribute: 'createdby' },
+      ],
+    };
+    const taskTable: EntityDefinition = { ...caseTable, name: 'new_task', logicalName: 'new_task', relationships: [] };
+    const queryData = vi.fn(async (query: string) => {
+      if (query.includes('%20or%20')) throw new Error('or filters are not supported');
+      if (query.includes(guid(14))) throw new Error('Relationship not found');
+      if (query.includes('ManyToManyRelationshipMetadata') && query.includes(guid(12))) return { value: [{
+        MetadataId: guid(12), SchemaName: 'new_case_team', Entity1LogicalName: 'new_case', Entity2LogicalName: 'team', IntersectEntityName: 'new_case_team',
+      }] };
+      if (query.includes('OneToManyRelationshipMetadata') && query.includes(guid(13))) return { value: [{
+        MetadataId: guid(13), SchemaName: 'new_account_case', ReferencedEntity: 'account', ReferencingEntity: 'new_case', ReferencingAttribute: 'new_accountid', CascadeConfiguration: { Delete: 'RemoveLink' },
+      }] };
+      return { value: [] };
+    });
+    installApi({ queryData, fetchXmlQuery: vi.fn(async () => ({ value: inventory })) });
+    const warnings: string[] = [];
+    const result = await fetchSolutionComponentDetails('selected', [caseTable, taskTable], warnings);
+
+    expect(result.solutionComponents.map((item) => item.name).sort()).toEqual(['lk_new_case_createdby', 'new_account_case', 'new_case_team']);
+    expect(result.solutionComponents.every((item) => item.componentTypeName === 'Entity Relationship')).toBe(true);
+    expect(result.solutionComponents.find((item) => item.name === 'new_account_case')?.properties).toEqual(expect.arrayContaining([
+      { name: 'Primary (Referenced) Table', value: 'account' }, { name: 'Lookup Column', value: 'new_accountid' }, { name: 'Cascade Delete', value: 'RemoveLink' },
+    ]));
+    expect(result.solutionComponents.find((item) => item.name === 'new_case_team')?.properties).toContainEqual({ name: 'Intersect Table', value: 'new_case_team' });
+    expect(queryData).toHaveBeenCalledWith(expect.stringContaining(`$filter=${encodeURIComponent(`MetadataId eq ${guid(12)} or MetadataId eq ${guid(13)} or MetadataId eq ${guid(14)}`)}`));
+    expect(queryData.mock.calls.every(([query]) => !query.includes('$top='))).toBe(true);
+    expect(result.unmappedComponents).toEqual([expect.objectContaining({ componentType: 10, objectId: guid(14), componentTypeName: 'Entity Relationship' })]);
+    expect(warnings).toEqual([expect.stringContaining('Relationship not found')]);
+  });
+
+  it('retains a relationship resolved by metadata when neither documented table already lists it', async () => {
+    const tables: EntityDefinition[] = ['new_case', 'new_task'].map((name) => ({
+      name, logicalName: name, isCustom: true, attributes: [], relationships: [],
+    }));
+    installApi({
+      fetchXmlQuery: vi.fn(async () => ({ value: [{ componenttype: 10, objectid: guid(15) }] })),
+      queryData: vi.fn(async () => ({ value: [{
+        MetadataId: guid(15), SchemaName: 'new_case_task', ReferencedEntity: 'new_case', ReferencingEntity: 'new_task',
+      }] })),
+    });
+    const warnings: string[] = [];
+    const result = await fetchSolutionComponentDetails('selected', tables, warnings);
+    expect(result.solutionComponents).toEqual([expect.objectContaining({ componentType: 10, name: 'new_case_task' })]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('documents display strings and saved query visualisations using their Dataverse records', async () => {
+    const displayStringId = guid(22);
+    const chartId = guid(59);
+    const inventory = [
+      { componenttype: 22, objectid: displayStringId },
+      { componenttype: 59, objectid: chartId },
+    ];
+    const fetchXmlQuery = vi.fn(async (xml: string) => {
+      if (xml.includes('<entity name="solutioncomponent">')) return { value: inventory };
+      if (xml.includes('<entity name="displaystring">')) return { value: [{
+        displaystringid: guid(122), displaystringidunique: displayStringId,
+        displaystringkey: 'LocalizedLabel|new_case|DisplayName', customdisplaystring: 'Case record',
+        customcomment: 'Renamed label', languagecode: 1033,
+      }] };
+      if (xml.includes('<entity name="savedqueryvisualization">')) return { value: [{
+        savedqueryvisualizationid: chartId, name: 'Cases by status', description: 'Case status chart',
+        primaryentitytypecode: 'new_case', charttype: 0, 'charttype@OData.Community.Display.V1.FormattedValue': 'ASP.NET Charts',
+        type: 0, isdefault: false,
+      }] };
+      return { value: [] };
+    });
+    installApi({ fetchXmlQuery });
+    const warnings: string[] = [];
+    const result = await fetchSolutionComponentDetails('selected', [], warnings);
+
+    expect(result.solutionComponents).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        componentType: 22, componentTypeName: 'Display String', objectId: displayStringId, name: 'Case record',
+        properties: expect.arrayContaining([
+          { name: 'Display String Key', value: 'LocalizedLabel|new_case|DisplayName' },
+          { name: 'Custom Display String', value: 'Case record' },
+          { name: 'Comment', value: 'Renamed label' },
+          { name: 'Language Code', value: '1033' },
+        ]),
+      }),
+      expect.objectContaining({
+        componentType: 59, componentTypeName: 'Saved Query Visualisation', objectId: chartId, name: 'Cases by status',
+        properties: expect.arrayContaining([
+          { name: 'Primary Table', value: 'new_case' },
+          { name: 'Chart Type', value: 'ASP.NET Charts (0)' },
+          { name: 'Default', value: 'No' },
+        ]),
+      }),
+    ]));
+    expect(fetchXmlQuery.mock.calls.some(([xml]) => xml.includes('<attribute name="displaystringidunique" />'))).toBe(true);
+    expect(result.unmappedComponents).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
   it('keeps all documented component codes and UK English display names in sync', () => {
     const reference: { componentTypes: { value: number; label: string }[] } = JSON.parse(componentTypeReference);
     expect(Object.keys(SOLUTION_COMPONENT_TYPE_NAMES)).toHaveLength(reference.componentTypes.length);

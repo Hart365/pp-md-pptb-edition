@@ -51,6 +51,8 @@ import type {
   CustomAPIDefinition,
   OfflineProfileDefinition,
   MissingDependency,
+  ManifestComponent,
+  SolutionDependency,
 } from '../types/solution';
 
 import {
@@ -104,6 +106,13 @@ const xmlParser = new XMLParser({
     ];
     return pluralTags.includes(tagName);
   },
+});
+
+const templateTextParser = new XMLParser({
+  processEntities: { enabled: true, maxEntitySize: 1000, maxTotalExpansions: 1000, maxExpandedLength: 1_000_000 },
+  htmlEntities: true,
+  parseTagValue: false,
+  trimValues: false,
 });
 
 // ---------------------------------------------------------------------------
@@ -352,6 +361,110 @@ function firstObject(value: unknown): Record<string, unknown> | undefined {
   return undefined;
 }
 
+function ciRaw(obj: Record<string, unknown>, key: string): unknown {
+  const found = Object.keys(obj).find((candidate) => candidate.toLowerCase() === key.toLowerCase());
+  return found ? obj[found] : undefined;
+}
+
+function ciStr(obj: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const value = xmlStr(obj, key) || xmlStr(obj, `@_${key}`);
+    if (value) return value;
+    const attribute = Object.keys(obj).find((candidate) => candidate.toLowerCase() === key.toLowerCase());
+    if (attribute) {
+      const actual = xmlStr(obj, attribute);
+      if (actual) return actual;
+    }
+    const prefixed = Object.keys(obj).find((candidate) => candidate.toLowerCase() === `@_${key}`.toLowerCase());
+    if (prefixed) {
+      const actual = xmlStr(obj, prefixed);
+      if (actual) return actual;
+    }
+  }
+  return '';
+}
+
+function asObjectArray(value: unknown): Record<string, unknown>[] {
+  const values = Array.isArray(value) ? value : value === undefined ? [] : [value];
+  return values.map((item) => firstObject(item)).filter((item): item is Record<string, unknown> => Boolean(item));
+}
+
+const OWN_COMPONENT_ID_KEYS = new Set([
+  'formid', 'savedqueryid', 'savedqueryvisualizationid', 'workflowid', 'templateid', 'webresourceid',
+  'sitemapid', 'appmoduleid', 'appmoduleidunique', 'reportid', 'connectionreferenceid',
+  'environmentvariabledefinitionid', 'customapiid', 'fieldsecurityprofileid', 'pluginassemblyid',
+  'sdkmessageprocessingstepid', 'canvasappid',
+]);
+const OWN_COMPONENT_ELEMENTS = new Set([
+  'systemform', 'form', 'savedquery', 'savedqueryvisualization', 'workflow', 'template', 'emailtemplate',
+  'webresource', 'sitemap', 'appmodule', 'report', 'connectionreference', 'environmentvariabledefinition',
+  'customapi', 'fieldsecurityprofile', 'pluginassembly', 'sdkmessageprocessingstep', 'canvasapp',
+]);
+const GUID_PATTERN = /^\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?$/i;
+
+function collectOwnedComponentIds(value: unknown): string[] {
+  const ids = new Set<string>();
+  const visit = (item: unknown, parentKey = '') => {
+    if (Array.isArray(item)) {
+      item.forEach((child) => visit(child, parentKey));
+      return;
+    }
+    if (!item || typeof item !== 'object') return;
+    Object.entries(item as Record<string, unknown>).forEach(([key, child]) => {
+      const normalizedKey = key.replace(/^@_/, '').toLowerCase();
+      const valueText = typeof child === 'string' ? child : '';
+      if ((OWN_COMPONENT_ID_KEYS.has(normalizedKey)
+        || (normalizedKey === 'id' && OWN_COMPONENT_ELEMENTS.has(parentKey.toLowerCase())))
+        && GUID_PATTERN.test(valueText.trim())) {
+        ids.add(valueText.trim());
+      }
+      if (child && typeof child === 'object') visit(child, normalizedKey);
+    });
+  };
+  visit(value);
+  return [...ids].sort((left, right) => left.localeCompare(right));
+}
+
+function emailReferencedFields(template: Record<string, unknown>): Array<{ entityLogicalName: string; attributeLogicalName: string }> {
+  const contentKeys = new Set(['subject', 'subjectpresentationxml', 'body', 'presentationxml']);
+  const values: string[] = [];
+  const visit = (value: unknown, key = '') => {
+    if (Array.isArray(value)) {
+      value.forEach((item) => visit(item, key));
+    } else if (value && typeof value === 'object') {
+      Object.entries(value as Record<string, unknown>).forEach(([childKey, child]) => visit(child, childKey.toLowerCase()));
+    } else if (typeof value === 'string' && contentKeys.has(key.toLowerCase())) {
+      values.push(value);
+    }
+  };
+  visit(template);
+  const decoded = values.map((value) => {
+    let text = value.slice(0, 1_000_000);
+    for (let count = 0; count < 2; count += 1) {
+      const parsed = templateTextParser.parse(`<templateText>${text}</templateText>`) as Record<string, unknown>;
+      const flatten = (part: unknown): string => {
+        if (typeof part === 'string' || typeof part === 'number') return String(part);
+        if (Array.isArray(part)) return part.map(flatten).join('');
+        if (part && typeof part === 'object') return Object.entries(part as Record<string, unknown>)
+          .filter(([name]) => name === '#text' || !name.startsWith('@_')).map(([, child]) => flatten(child)).join('');
+        return '';
+      };
+      const next = flatten(parsed.templateText);
+      if (!next || next === text) break;
+      text = next;
+    }
+    return text;
+  }).join('\n');
+  const fields = new Map<string, { entityLogicalName: string; attributeLogicalName: string }>();
+  const placeholder = /\{!([a-z][\w]*):([a-z][\w]*);(?:[^{}]*)\}/gi;
+  for (const match of decoded.matchAll(placeholder)) {
+    const entityLogicalName = match[1].toLowerCase();
+    const attributeLogicalName = match[2].toLowerCase();
+    fields.set(`${entityLogicalName}|${attributeLogicalName}`, { entityLogicalName, attributeLogicalName });
+  }
+  return [...fields.values()];
+}
+
 function getLocalizedLabel(node: Record<string, unknown>, fallback = ''): string {
   const directDisplayName =
     xmlStr(node, 'DisplayName') ||
@@ -542,32 +655,139 @@ export const COMPONENT_TYPE_MAP = SOLUTION_COMPONENT_TYPE_NAMES;
 // solution.xml parsing
 // ---------------------------------------------------------------------------
 
-/** Reads external dependencies explicitly declared in the solution ZIP manifest. */
-export function parseManifestMissingDependencies(xml: string): MissingDependency[] {
-  const doc = xmlParser.parse(xml) as Record<string, unknown>;
-  const root = (doc['ImportExportXml'] ?? doc) as Record<string, unknown>;
-  const manifest = (root['SolutionManifest'] ?? root) as Record<string, unknown>;
-  const missing = (manifest['MissingDependencies'] ?? {}) as Record<string, unknown>;
-  const nodes = missing['MissingDependency'];
-  const dependencies = nodes ? (Array.isArray(nodes) ? nodes : [nodes]) : [];
-  return dependencies.map((node) => {
-    const dependency = node as Record<string, unknown>;
-    const required = (dependency['Required'] ?? {}) as Record<string, unknown>;
-    const dependent = (dependency['Dependent'] ?? {}) as Record<string, unknown>;
-    const name = (item: Record<string, unknown>) => xmlStr(item, '@_schemaName') || xmlStr(item, '@_displayName') || xmlStr(item, '@_id');
-    const type = (item: Record<string, unknown>) => xmlStr(item, '@_type')
-      ? dependencyComponentType(Number(xmlStr(item, '@_type'))) : 'Component (unknown type)';
-    const dependentType = type(dependent);
-    const parent = xmlStr(dependent, '@_parentSchemaName');
-    return {
-      dependentName: parent ? `${parent}.${name(dependent)}` : name(dependent),
+function manifestNode(xml: string): Record<string, unknown> {
+  const document = xmlParser.parse(xml) as Record<string, unknown>;
+  const root = firstObject(ciRaw(document, 'ImportExportXml')) ?? document;
+  return firstObject(ciRaw(root, 'SolutionManifest')) ?? root;
+}
+
+function manifestKeys(item: Record<string, unknown>): string[] {
+  return Object.keys(item).filter((key) => /^@_id\./i.test(key)).map((key) => xmlStr(item, key)).filter(Boolean);
+}
+
+function manifestComponentName(item: Record<string, unknown>): string {
+  return ciStr(item, '@_schemaName') || manifestKeys(item)[0] || ciStr(item, '@_displayName', '@_id');
+}
+
+/** Reads manifest import prerequisites without silently discarding malformed records. */
+export function readManifestMissingDependencies(xml: string): { dependencies: MissingDependency[]; malformedCount: number } {
+  const manifest = manifestNode(xml);
+  const containers = asObjectArray(ciRaw(manifest, 'MissingDependencies'));
+  const nodes = containers.flatMap((container) => asObjectArray(ciRaw(container, 'MissingDependency')));
+  const dependencies: MissingDependency[] = [];
+  let malformedCount = 0;
+  nodes.forEach((dependency) => {
+    const required = firstObject(ciRaw(dependency, 'Required')) ?? {};
+    const dependent = firstObject(ciRaw(dependency, 'Dependent')) ?? {};
+    const requiredName = manifestComponentName(required);
+    const dependentName = manifestComponentName(dependent);
+    if (!requiredName || !dependentName) {
+      malformedCount += 1;
+      return;
+    }
+    const requiredType = dependencyComponentType(ciStr(required, '@_type') || 'unknown');
+    const dependentType = dependencyComponentType(ciStr(dependent, '@_type') || 'unknown');
+    const parent = ciStr(dependent, '@_parentSchemaName');
+    const packages = asObjectArray(ciRaw(required, 'package')).map((item) => ({
+      appName: ciStr(item, '@_appName'),
+      version: ciStr(item, '@_version') || undefined,
+      anchor: ciStr(item, '#text') || undefined,
+    })).filter((item) => item.appName);
+    const requiredKeys = manifestKeys(required);
+    const requiredSolution = ciStr(required, '@_solution', '@_solutionName', '@_requiredSolution');
+    const requiredParent = ciStr(required, '@_parentSchemaName');
+    const requiredParentDisplayName = ciStr(required, '@_parentDisplayName');
+    const requiredDisplayName = ciStr(required, '@_displayName');
+    const requiredSchemaName = ciStr(required, '@_schemaName');
+    const dependentDisplayName = ciStr(dependent, '@_displayName');
+    const dependentId = ciStr(dependent, '@_id');
+    const requiredId = ciStr(required, '@_id');
+    dependencies.push({
+      dependentName: parent ? `${parent}.${dependentName}` : dependentName,
       dependentType,
-      requiredName: name(required),
-      requiredType: type(required),
-      requiredParent: xmlStr(required, '@_parentSchemaName') || undefined,
-      tableLogicalNames: parent ? [parent] : dependentType === 'Table' ? [name(dependent)] : [],
-    };
-  }).filter((dependency) => dependency.requiredName && dependency.dependentName);
+      ...(dependentDisplayName ? { dependentDisplayName } : {}),
+      requiredName,
+      requiredType,
+      ...(requiredDisplayName ? { requiredDisplayName } : {}),
+      ...(requiredSchemaName ? { requiredSchemaName } : {}),
+      requiredParent: requiredParent || undefined,
+      ...(requiredParentDisplayName ? { requiredParentDisplayName } : {}),
+      ...(dependentId ? { dependentId } : {}),
+      ...(requiredId ? { requiredId } : {}),
+      ...(requiredKeys.length ? { requiredKeys } : {}),
+      ...(packages.length ? { requiredPackages: packages } : {}),
+      ...(requiredSolution ? { requiredSolution } : {}),
+      tableLogicalNames: parent ? [parent] : dependentType === 'Table' ? [dependentName] : [],
+    });
+  });
+  return { dependencies, malformedCount };
+}
+
+/** Backwards-compatible array form for callers that only need valid records. */
+export function parseManifestMissingDependencies(xml: string): MissingDependency[] {
+  return readManifestMissingDependencies(xml).dependencies;
+}
+
+export function parseManifestComponents(xml: string): ManifestComponent[] {
+  const manifest = manifestNode(xml);
+  const containers = asObjectArray(ciRaw(manifest, 'RootComponents'));
+  return containers.flatMap((container) => asObjectArray(ciRaw(container, 'RootComponent'))).flatMap((component) => {
+    const typeText = ciStr(component, '@_type');
+    const typeNumber = /^\d+$/.test(typeText) ? Number(typeText) : 0;
+    const name = ciStr(component, '@_schemaName') || manifestKeys(component)[0]
+      || ciStr(component, '@_displayName', '@_id');
+    if (!name) return [];
+    const parent = ciStr(component, '@_parentSchemaName');
+    const behaviorText = ciStr(component, '@_behavior');
+    const behavior = /^\d+$/.test(behaviorText) ? Number(behaviorText) : undefined;
+    return [{
+      componentType: typeNumber,
+      componentTypeName: dependencyComponentType(typeText || 'unknown'),
+      objectId: ciStr(component, '@_id') || undefined,
+      name,
+      entityLogicalName: parent || undefined,
+      rootComponentBehavior: behavior,
+    }];
+  });
+}
+
+export function parseManifestSolutionDependencies(xml: string): { dependencies: SolutionDependency[]; malformedCount: number } {
+  const manifest = manifestNode(xml);
+  const containers = asObjectArray(ciRaw(manifest, 'Dependencies'));
+  const nodes = containers.flatMap((container) => asObjectArray(ciRaw(container, 'Dependency')));
+  const dependencies: SolutionDependency[] = [];
+  let malformedCount = 0;
+  nodes.forEach((node) => {
+    const required = firstObject(ciRaw(node, 'Required')) ?? {};
+    const rawName = ciStr(required, '@_solution', '@_solutionName') || ciStr(node, '@_solution', '@_solutionName');
+    if (!rawName) {
+      malformedCount += 1;
+      return;
+    }
+    const version = ciStr(required, '@_version') || ciStr(node, '@_version') || undefined;
+    dependencies.push({
+      solutionName: rawName.replace(/\s*\([^)]*\)\s*$/, '').trim(),
+      displayName: ciStr(required, '@_displayName') || undefined,
+      version: version || rawName.match(/\(([^)]*)\)\s*$/)?.[1],
+      versionSource: 'minimum',
+      isInternal: /^(true|1)$/i.test(ciStr(required, '@_isInternal') || ciStr(node, '@_isInternal')),
+    });
+  });
+  const missing = readManifestMissingDependencies(xml).dependencies;
+  missing.forEach((dependency) => {
+    if (!dependency.requiredSolution) return;
+    const version = dependency.requiredSolution.match(/\(([\d.]+)\)\s*$/)?.[1];
+    dependencies.push({
+      solutionName: dependency.requiredSolution.replace(/\s*\([^)]*\)\s*$/, '').trim(),
+      version,
+      versionSource: 'exported',
+    });
+  });
+  const unique = new Map<string, SolutionDependency>();
+  dependencies.forEach((dependency) => unique.set(
+    `${dependency.solutionName.toLowerCase()}|${dependency.version ?? ''}|${dependency.versionSource ?? ''}`, dependency,
+  ));
+  return { dependencies: [...unique.values()], malformedCount };
 }
 
 /** Parses solution and publisher metadata from the root solution.xml file. */
@@ -608,8 +828,11 @@ function parseSolutionMetadata(xml: string): SolutionMetadata {
     version,
     publisherName,
     publisherUniqueName: xmlStr(publisher, 'UniqueName'),
+    publisherPrefix: xmlStr(publisher, 'CustomizationPrefix') || xmlStr(publisher, 'Prefix') || undefined,
+    solutionPrefix: xmlStr(solNode, 'SolutionPrefix') || undefined,
     description,
     isManaged,
+    dependencies: parseManifestSolutionDependencies(xml).dependencies,
   };
 }
 
@@ -1506,14 +1729,14 @@ function parseWebResourceNode(node: Record<string, unknown>): WebResourceDefinit
 /**
  * Parses a Power Platform solution ZIP file into a {@link ParsedSolution}.
  *
- * @param file    - The ZIP file as a Browser File or Blob object
+ * @param file    - The ZIP file as a Browser File, Blob or transferred ArrayBuffer
  * @param onProgress - Optional progress callback receiving a 0–100 number
  * @param signal  - Optional abort signal; checked at every progress stage so a cancelled parse stops early
  * @returns A fully-populated ParsedSolution
  * @throws If the ZIP cannot be read or does not contain a solution.xml, or an `AbortError` when cancelled
  */
 export async function parseSolutionZip(
-  file: File | Blob,
+  file: File | Blob | ArrayBuffer,
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
 ): Promise<ParsedSolution> {
@@ -1534,6 +1757,15 @@ export async function parseSolutionZip(
     throw new Error('Invalid Power Platform solution: solution.xml not found in the ZIP archive.');
   }
   const metadata = parseSolutionMetadata(solutionXml);
+  const { dependencies: manifestMissingDependencies, malformedCount: malformedMissingDependencies } =
+    readManifestMissingDependencies(solutionXml);
+  const { malformedCount: malformedSolutionDependencies } = parseManifestSolutionDependencies(solutionXml);
+  if (malformedMissingDependencies > 0) {
+    warnings.push(`solution.xml contains ${malformedMissingDependencies} malformed MissingDependency entr${malformedMissingDependencies === 1 ? 'y' : 'ies'}; import dependency results are incomplete.`);
+  }
+  if (malformedSolutionDependencies > 0) {
+    warnings.push(`solution.xml contains ${malformedSolutionDependencies} dependency entr${malformedSolutionDependencies === 1 ? 'y' : 'ies'} without a solution name.`);
+  }
 
   // ── Step 3: Parse customizations.xml ───────────────────────────────────
   report(20);
@@ -1943,20 +2175,16 @@ export async function parseSolutionZip(
     })();
     rawEmailTemplates.forEach((tpl) => {
       const tn = tpl as Record<string, unknown>;
-      const name =
-        xmlStr(tn, 'Name') ||
-        xmlStr(tn, '@_Name') ||
-        xmlStr(tn, 'Title') ||
-        xmlStr(tn, '@_Title') ||
-        xmlStr(tn, 'TemplateId');
+      const name = ciStr(tn, 'Name', 'Title', 'TemplateId', 'templateid');
       emailTemplates.push({
         name,
-        displayName: getLocalizedLabel(tn, xmlStr(tn, 'DisplayName') || name),
-        description: xmlStr(tn, 'Description') || undefined,
-        subject: xmlStr(tn, 'Subject') || xmlStr(tn, '@_Subject') || undefined,
-        entityLogicalName: xmlStr(tn, 'ObjectTypeCode') || xmlStr(tn, 'EntityName') || xmlStr(tn, '@_ObjectTypeCode') || undefined,
-        templateType: xmlStr(tn, 'TemplateType') || xmlStr(tn, 'templatetype') || undefined,
-        languageCode: xmlStr(tn, 'LanguageCode') || xmlStr(tn, '@_languagecode') || undefined,
+        displayName: getLocalizedLabel(tn, ciStr(tn, 'DisplayName') || name),
+        description: ciStr(tn, 'Description') || undefined,
+        subject: ciStr(tn, 'Subject') || undefined,
+        entityLogicalName: ciStr(tn, 'TemplateTypeCode', 'EntityName', 'ObjectTypeCode') || undefined,
+        templateType: ciStr(tn, 'TemplateType') || undefined,
+        languageCode: ciStr(tn, 'LanguageCode') || undefined,
+        referencedFields: emailReferencedFields(tn),
       } as EmailTemplateDefinition);
     });
 
@@ -2359,7 +2587,19 @@ export async function parseSolutionZip(
 
   // ── Step 7: Assemble and return ──────────────────────────────────────────
   const parsed: ParsedSolution = {
-    missingDependencies: parseManifestMissingDependencies(solutionXml).map((dependency) => ({ ...dependency, solutionUniqueName: metadata.uniqueName })),
+    missingDependencies: manifestMissingDependencies.map((dependency) => ({ ...dependency, solutionUniqueName: metadata.uniqueName })),
+    missingDependenciesError: malformedMissingDependencies > 0
+      ? `${malformedMissingDependencies} MissingDependency entries in solution.xml were malformed and could not be classified.`
+      : undefined,
+    manifestComponents: parseManifestComponents(solutionXml),
+    ownedComponentIds: [
+      ...collectOwnedComponentIds(customizationsDoc),
+      ...Object.keys(zip.files).flatMap((path) => {
+        if (!/^workflows\//i.test(path)) return [];
+        const id = path.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.[^./\\]+)?$/i)?.[1];
+        return id ? [id] : [];
+      }),
+    ],
     metadata,
     entities:               entities.filter((e) => !!e.logicalName),
     optionSets,

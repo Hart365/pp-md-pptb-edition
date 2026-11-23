@@ -14,6 +14,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import { renderMermaidToSvg, type MermaidDiagramProps } from '../components/ui/MermaidDiagram';
+import { mermaidCaption } from '../utils/mermaidCaption';
 
 /** Generated Markdown is pure GFM, so the default strict schema is sufficient. */
 export const markdownSanitizationSchema = defaultSchema;
@@ -121,17 +122,21 @@ export async function svgToPngDataUrl(svgEl: SVGSVGElement): Promise<string | nu
       const image = new Image();
       const dataUrl = await new Promise<string>((resolve, reject) => {
         image.onload = () => {
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(width * scale));
-          canvas.height = Math.max(1, Math.round(height * scale));
-          const context = canvas.getContext('2d');
-          if (!context) {
-            reject(new Error('Canvas 2D context unavailable'));
-            return;
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(width * scale));
+            canvas.height = Math.max(1, Math.round(height * scale));
+            const context = canvas.getContext('2d');
+            if (!context) {
+              reject(new Error('Canvas 2D context unavailable'));
+              return;
+            }
+            context.scale(scale, scale);
+            context.drawImage(image, 0, 0, width, height);
+            resolve(canvas.toDataURL('image/png'));
+          } catch (error) {
+            reject(error);
           }
-          context.scale(scale, scale);
-          context.drawImage(image, 0, 0, width, height);
-          resolve(canvas.toDataURL('image/png'));
         };
         image.onerror = () => reject(new Error('Failed to rasterise diagram SVG'));
         image.src = svgUrl;
@@ -193,7 +198,7 @@ export async function renderMarkdownDocument(markdown: string, theme: DiagramThe
         return <code className={classNameText || undefined} {...props}>{children}</code>;
       }
       const src = String(children).replace(/\n$/, '');
-      const caption = src.match(/%%\s*(.+?)\s*%%/)?.[1] ?? 'Diagram';
+      const caption = mermaidCaption(src);
       const index = sources.length;
       sources.push({ src, caption });
       return <span data-pp-md-mermaid={index} />;

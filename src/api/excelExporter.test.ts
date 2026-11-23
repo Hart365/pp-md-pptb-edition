@@ -3,7 +3,8 @@ import * as XLSX from 'xlsx-js-style';
 import JSZip from 'jszip';
 import { XMLParser } from 'fast-xml-parser';
 import { AttributeType } from '../types/solution';
-import { buildTableMetadataBlocks, createSolutionWorkbook, NOT_AVAILABLE_PREFIX } from './excelExporter';
+import { analyzeInstallation, renderInstallationMarkdown } from '../generator/localDocumentation';
+import { buildTableMetadataBlocks, createInstallationGuideWorkbook, createSolutionWorkbook, NOT_AVAILABLE_PREFIX } from './excelExporter';
 import type { ParsedSolution } from '../types/solution';
 
 const solution: ParsedSolution = {
@@ -16,10 +17,193 @@ const solution: ParsedSolution = {
 };
 
 describe('Excel solution export', () => {
-  it('creates a non-empty styled workbook blob with an integration sheet', () => {
-    const workbook = createSolutionWorkbook(solution);
+  it('creates a non-empty styled workbook blob with an integration sheet', async () => {
+    const workbook = await createSolutionWorkbook(solution);
     expect(workbook.type).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     expect(workbook.size).toBeGreaterThan(100);
+  });
+
+  it('exports installation guide sections and Markdown tables into worksheets', async () => {
+    const markdown = [
+      '# Solution Installation Guide',
+      '',
+      'Guide introduction.',
+      '',
+      '## Installation Order',
+      '',
+      '| Order | Solution | Status |',
+      '| --- | --- | --- |',
+      '| 1 | Foundation | Ready |',
+      '',
+      '## Missing Dependencies',
+      '',
+      '| Component | Action |',
+      '| --- | --- |',
+      '| sample_column\\|field | Add it to the provider. |',
+    ].join('\n');
+    const workbook = await readWorkbook(createInstallationGuideWorkbook(markdown));
+
+    expect(workbook.SheetNames).toEqual(['Overview', 'Installation Order', 'Missing Dependencies']);
+    expect(XLSX.utils.sheet_to_json<string[]>(workbook.Sheets['Installation Order'], { header: 1 })
+      .some((row) => row.includes('Foundation') && row.includes('Ready'))).toBe(true);
+    expect(XLSX.utils.sheet_to_json<string[]>(workbook.Sheets['Missing Dependencies'], { header: 1 })
+      .some((row) => row.includes('sample_column|field') && row.includes('Add it to the provider.'))).toBe(true);
+  });
+
+  it('exports a single ready solution with empty dependency evidence sheets', async () => {
+    const only: ParsedSolution = { ...solution, environmentVariables: [], missingDependencies: [] };
+    const plan = analyzeInstallation([only]);
+    const workbook = await readWorkbook(createInstallationGuideWorkbook(renderInstallationMarkdown(plan, { includeDiagrams: true }), plan));
+
+    expect(XLSX.utils.sheet_to_json(workbook.Sheets['Installation Nodes'], { range: 2 })).toEqual([
+      expect.objectContaining({ Solution: 'sample', Status: 'Ready', 'Installation Step': 1, 'Readiness Layer': 0 }),
+    ]);
+    expect(XLSX.utils.sheet_to_json(workbook.Sheets['Dependency Edges'], { range: 2 })).toEqual([]);
+    expect(XLSX.utils.sheet_to_json(workbook.Sheets['Cycle Membership'], { range: 2 })).toEqual([]);
+  });
+
+  it('preserves oversized guide table cells in linked, numbered continuation parts', async () => {
+    const longText = 'Synthetic dependency evidence. '.repeat(2400);
+    const workbook = await readWorkbook(createInstallationGuideWorkbook([
+      '# Guide', '## Evidence', '| Component | Details |', '| --- | --- |',
+      `| Example | ${longText}End |`, '| Next | Unchanged |',
+    ].join('\n')));
+    const source = workbook.Sheets.Evidence;
+    const rows = XLSX.utils.sheet_to_json<{ Worksheet: string; Cell: string; Part: number; Text: string }>(
+      workbook.Sheets['Text Continuations'], { range: 2 },
+    );
+    expect(rows.map((row) => row.Text).join('')).toBe(`${longText}End`);
+    expect(rows.map((row) => row.Part)).toEqual([1, 2, 3]);
+    expect(rows.every((row) => row.Worksheet === 'Evidence' && row.Cell === 'B3' && row.Text.length <= 32767)).toBe(true);
+    expect(source.B3.v).toBe(rows[0].Text);
+    expect(source.B3.c?.[0].t).toContain('Text Continuations');
+    expect(source.B3.l?.Target).toBe("#'Text Continuations'!A4");
+    expect(workbook.Sheets['Text Continuations'].A4.l?.Target).toBe("#'Evidence'!B3");
+    expect(source.A4.v).toBe('Next');
+    expect(source.B4.v).toBe('Unchanged');
+  });
+
+  it('leaves text at the Excel cell limit unchanged without a continuation sheet', async () => {
+    const text = 'x'.repeat(32767);
+    const workbook = await readWorkbook(createInstallationGuideWorkbook(`# Guide\n${text}`));
+    expect(workbook.SheetNames).toEqual(['Overview']);
+    expect(workbook.Sheets.Overview.A2.v).toBe(text);
+    expect(workbook.Sheets.Overview.A2.c).toBeUndefined();
+  });
+
+  it('preserves Unicode at continuation boundaries and avoids worksheet name collisions', async () => {
+    const text = `${'x'.repeat(32766)}\u{1F600}${'y'.repeat(32767)}`;
+    const workbook = await readWorkbook(createInstallationGuideWorkbook(`# Guide\n## Text Continuations\n${text}`));
+    expect(workbook.SheetNames).toEqual(['Overview', 'Text Continuations', 'Text Continuations (2)']);
+    const rows = XLSX.utils.sheet_to_json<{ Text: string }>(workbook.Sheets['Text Continuations (2)'], { range: 2 });
+    expect(rows.map((row) => row.Text).join('')).toBe(text);
+    expect(rows[0].Text).toHaveLength(32766);
+    expect(rows[1].Text.startsWith('\u{1F600}')).toBe(true);
+    expect(workbook.Sheets['Text Continuations'].A2.l?.Target).toBe("#'Text Continuations (2)'!A4");
+  });
+
+  it('also preserves oversized solution workbook cells', async () => {
+    const displayName = 'x'.repeat(32768);
+    const workbook = await readWorkbook(createSolutionWorkbook({
+      ...solution, metadata: { ...solution.metadata, displayName },
+    }));
+    const rows = XLSX.utils.sheet_to_json<{ Worksheet: string; Cell: string; Text: string }>(workbook.Sheets['Text Continuations']);
+    expect(rows.map((row) => row.Text).join('')).toBe(displayName);
+    expect(rows.every((row) => row.Worksheet === 'Overview' && row.Cell === rows[0].Cell)).toBe(true);
+    expect(workbook.Sheets.Overview[rows[0].Cell.replace(/^B/, 'A')].v).toBe('Solution');
+  });
+
+  it('skips complete Mermaid fences, including headings inside them, without losing following prose', async () => {
+    const markdown = [
+      '# Guide', '## Evidence', 'Before diagram.', '```mermaid',
+      'flowchart LR', '## Not a worksheet', '  a --> b', '```',
+      'After diagram.', '~~~~mermaid', 'pie', '  "Hidden": 1', '~~~~',
+      '| Evidence | Value |', '| --- | --- |', '| Name | sample_value |',
+    ].join('\n');
+    const workbook = await readWorkbook(createInstallationGuideWorkbook(markdown));
+    const rows = XLSX.utils.sheet_to_json<string[]>(workbook.Sheets.Evidence, { header: 1 });
+    expect(workbook.SheetNames).toEqual(['Overview', 'Evidence']);
+    expect(rows.some((row) => row.includes('After diagram.'))).toBe(true);
+    expect(rows.some((row) => row.includes('sample_value'))).toBe(true);
+    expect(JSON.stringify(rows)).not.toMatch(/flowchart LR|Not a worksheet|"Hidden"|```mermaid|~~~~mermaid/);
+  });
+
+  it('exports structured installation data with distinct cycle, blocker, target and source evidence', async () => {
+    const make = (name: string, version = '1.0'): ParsedSolution => ({
+      ...solution,
+      metadata: { ...solution.metadata, uniqueName: name, displayName: name, version },
+      environmentVariables: [], missingDependencies: [],
+    });
+    const provider = make('provider');
+    provider.ownedComponentIds = ['component-id'];
+    provider.entities = [{ name: 'new_table', logicalName: 'new_table', isCustom: true, attributes: [], relationships: [] }];
+    const consumer = make('consumer');
+    consumer.metadata.dependencies = [{ solutionName: 'provider' }, { solutionName: 'msdyn_platform' }];
+    consumer.emailTemplates = [{ name: 'Welcome', entityLogicalName: 'new_table' }, { name: 'Review', entityLogicalName: 'new_unknown' }];
+    consumer.missingDependencies = [
+      { dependentName: 'Form', dependentType: 'Form', requiredName: 'new_script', requiredType: 'Web Resource', requiredId: 'component-id', tableLogicalNames: [] },
+      {
+        dependentName: 'Form', dependentType: 'Form', requiredName: 'new_missing', requiredType: 'Column',
+        requiredParent: 'new_table', requiredId: 'missing-id', tableLogicalNames: [],
+        environmentSolutions: { status: 'partial', solutions: [
+          { solutionId: 'active', uniqueName: 'Active' },
+          { solutionId: 'shell', uniqueName: 'Shell', tableShellOnly: true },
+          { solutionId: 'other', uniqueName: 'Other', isManaged: false },
+        ] },
+      },
+    ];
+    const first = make('cycleA');
+    const second = make('cycleB');
+    first.metadata.dependencies = [{ solutionName: 'cycleB' }];
+    second.metadata.dependencies = [{ solutionName: 'cycleA' }];
+    const downstream = make('downstream');
+    downstream.metadata.dependencies = [{ solutionName: 'cycleA' }];
+    const variantOne = make('variant');
+    const variantTwo = make('variant');
+    variantTwo.metadata = { ...variantTwo.metadata, isManaged: true };
+    const unavailable = make('unavailable');
+    unavailable.missingDependencies = undefined;
+    unavailable.missingDependenciesError = 'Raw collection error must not be exported';
+
+    const plan = analyzeInstallation([provider, consumer, first, second, downstream, variantOne, variantTwo, unavailable]);
+    const workbook = await readWorkbook(createInstallationGuideWorkbook(renderInstallationMarkdown(plan, { includeDiagrams: true }), plan));
+    const names = ['Installation Nodes', 'Dependency Edges', 'Cycle Membership', 'Readiness Data', 'Blocker Details',
+      'Dependency Evidence', 'Target Prerequisites', 'Source Membership'];
+    names.forEach((name) => expect(workbook.SheetNames).toContain(name));
+    const rows = (name: string) => XLSX.utils.sheet_to_json<Record<string, string | number>>(workbook.Sheets[name], { range: 2 });
+
+    const nodes = rows('Installation Nodes');
+    expect(nodes.filter((row) => row.Solution === 'variant')).toHaveLength(2);
+    expect(new Set(nodes.filter((row) => row.Solution === 'variant').map((row) => row['Solution ID'])).size).toBe(2);
+    expect(nodes.find((row) => row.Solution === 'provider')).toMatchObject({ Status: 'Ready', 'Readiness Layer': 0 });
+    expect(nodes.find((row) => row.Solution === 'consumer')).toMatchObject({ Status: 'Blocked' });
+
+    expect(rows('Dependency Edges')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ 'Provider ID': plan.ids.get(provider), 'Consumer ID': plan.ids.get(consumer), 'Evidence Type': 'Import dependency', 'Component ID': 'component-id' }),
+      expect.objectContaining({ 'Provider ID': plan.ids.get(provider), 'Consumer ID': plan.ids.get(consumer), 'Evidence Type': 'Inferred email template reference' }),
+    ]));
+    expect(rows('Cycle Membership')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ Cycle: 'Cycle 1', Role: 'Cycle member', Solution: 'cycleA' }),
+      expect.objectContaining({ Cycle: 'Cycle 1', Role: 'Downstream of cycle', Solution: 'downstream' }),
+    ]));
+    expect(rows('Readiness Data')).toEqual([expect.objectContaining({ Layer: 0, Solution: 'provider', 'Installation Step': 1 })]);
+    expect(rows('Blocker Details')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ Solution: 'consumer', 'Blocker Type': 'direct', 'Component ID': 'missing-id' }),
+      expect.objectContaining({ Solution: 'downstream', 'Blocker Type': 'waiting' }),
+    ]));
+    expect(rows('Dependency Evidence')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ 'Evidence Type': 'Inferred email template reference', Classification: 'Not found; verification only' }),
+    ]));
+    expect(rows('Target Prerequisites')).toEqual([expect.objectContaining({ Consumer: 'consumer', 'Owner / Application': 'Solution: msdyn_platform' })]);
+    expect(rows('Source Membership')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ 'Source Solution': 'Active', 'Search Status': 'partial', 'Source Role': 'Source container, not an installation package' }),
+      expect.objectContaining({ 'Source Solution': 'Shell', 'Table Shell Only': 'Yes', 'Source Role': 'Table shell only; child components are not implied' }),
+      expect.objectContaining({ 'Source Solution': 'Other', 'Source Role': 'Source membership candidate; target availability not verified' }),
+    ]));
+    const allSheets = JSON.stringify(workbook.Sheets);
+    expect(allSheets).not.toContain('flowchart LR');
+    expect(allSheets).not.toContain('```mermaid');
+    expect(allSheets).not.toContain('Raw collection error must not be exported');
   });
 
   const withTables: ParsedSolution = {
@@ -43,9 +227,259 @@ describe('Excel solution export', () => {
     return rows.findIndex((row) => row[0] === 'Display Name' && row[1] === 'Schema Name');
   }
 
-  async function readWorkbook(blob: Blob): Promise<XLSX.WorkBook> {
-    return XLSX.read(new Uint8Array(await blob.arrayBuffer()), { type: 'array' });
+  async function readWorkbook(blob: Blob | Promise<Blob>): Promise<XLSX.WorkBook> {
+    return XLSX.read(new Uint8Array(await (await blob).arrayBuffer()), { type: 'array' });
   }
+
+  async function readNativeTables(blob: Blob, name: string) {
+    const workbook = await readWorkbook(blob);
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const index = workbook.SheetNames.indexOf(name) + 1;
+    const parser = new XMLParser({
+      ignoreAttributes: false,
+      isArray: (tag) => ['Relationship', 'tablePart', 'tableColumn'].includes(tag),
+    });
+    const sheet = parser.parse(await zip.file(`xl/worksheets/sheet${index}.xml`)!.async('string')).worksheet;
+    const parts: { '@_r:id': string }[] = sheet.tableParts?.tablePart ?? [];
+    if (!parts.length) return [];
+    const relationships: { '@_Id': string; '@_Target': string }[] = parser.parse(
+      await zip.file(`xl/worksheets/_rels/sheet${index}.xml.rels`)!.async('string'),
+    ).Relationships.Relationship;
+    return Promise.all(parts.map(async (part) => {
+      const target = relationships.find((entry) => entry['@_Id'] === part['@_r:id'])!['@_Target'];
+      return parser.parse(await zip.file(`xl/${target.replace('../', '')}`)!.async('string')).table;
+    }));
+  }
+
+  it('merges contents into Overview and links every sheet, including continuations, without Markdown navigation', async () => {
+    const title = "Provider's very long worksheet title that must be shortened";
+    const blob = await createInstallationGuideWorkbook([
+      '# Solution Installation Guide', 'Introduction.',
+      '## Table of Contents', `- [${title}](#provider)`, '- [Other](#other)',
+      `## ${title}`, '| Item | Description |', '| --- | --- |',
+      `| One | ${'Evidence '.repeat(5000)} |`, '[Back to Top](#table-of-contents)',
+      `## ${title}`, 'Other evidence.', '[Back to Top](#table-of-contents)',
+    ].join('\n'));
+    const workbook = await readWorkbook(blob);
+    expect(workbook.SheetNames).not.toContain('Table of Contents');
+    expect(workbook.SheetNames).toContain('Text Continuations');
+    expect(new Set(workbook.SheetNames).size).toBe(workbook.SheetNames.length);
+    expect(workbook.SheetNames.every((name) => name.length <= 31)).toBe(true);
+    const contents = workbook.Sheets.Overview;
+    const contentsCells = Object.entries(contents).filter(([ref, cell]) => !ref.startsWith('!') && cell.l);
+    for (const name of workbook.SheetNames) {
+      const sheet = workbook.Sheets[name];
+      expect(sheet.E1.v).toBe('Back to Contents');
+      const returnAddress = sheet.E1.l!.Target.split('!')[1];
+      expect(sheet.E1.l!.Target).toBe(`#'Overview'!${returnAddress}`);
+      expect(contents[returnAddress].v).toBe('Table of Contents');
+      expect(sheet['!merges']).toBeUndefined();
+      if (name !== 'Overview') {
+        expect(contentsCells.some(([, cell]) => cell.v === name
+          && cell.l.Target === `#'${name.replace(/'/g, "''")}'!A1`)).toBe(true);
+      }
+    }
+    expect(JSON.stringify(workbook.Sheets)).not.toContain('Back to Top');
+    const tables = await readNativeTables(blob, workbook.SheetNames[1]);
+    expect(tables).toHaveLength(1);
+    expect(tables[0]['@_ref']).toBe('A2:B3');
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const sheetXml = await zip.file('xl/worksheets/sheet2.xml')!.async('string');
+    expect(sheetXml).toContain('ySplit="2"');
+    expect(sheetXml).toContain('state="frozen"');
+    expect(await zip.file('xl/styles.xml')!.async('string')).toContain('wrapText="true"');
+  });
+
+  it('writes real, uniquely named Excel Tables with accessible column headers and independent filters', async () => {
+    const blob = await createInstallationGuideWorkbook([
+      '# Guide', '## A-B',
+      '| Name | name | |', '| --- | --- | --- |', '| One | Two | Three |',
+      '', '### More data', '| Item | Count |', '| --- | --- |', '| Four | 4 |',
+      '## A B', '| Key | Value |', '| --- | --- |', '| A & B | <example> |',
+      '## Empty', '| Item | Count |', '| --- | --- |',
+    ].join('\n'));
+    const first = await readNativeTables(blob, 'A-B');
+    expect(first.map((table) => table['@_ref'])).toEqual(['A2:C3', 'A6:B7']);
+    expect(first[0].tableColumns.tableColumn.map((column: { '@_name': string }) => column['@_name']))
+      .toEqual(['Name', 'name 2', 'Column 3']);
+    expect(first[0].autoFilter['@_ref']).toBe('A2:C3');
+    const second = await readNativeTables(blob, 'A B');
+    const names = [...first, ...second].map((table) => table['@_name']);
+    expect(names.every((name) => /^table_[A-Za-z0-9_]+$/.test(name))).toBe(true);
+    expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(names.length);
+    expect(await readNativeTables(blob, 'Empty')).toEqual([]);
+    const workbook = await readWorkbook(blob);
+    expect(workbook.Sheets['A-B'].B2.v).toBe('name 2');
+    expect(workbook.Sheets['A B'].A3.v).toBe('A & B');
+    expect(workbook.Sheets['A B'].B3.v).toBe('<example>');
+  });
+
+  it('exports dashboard figures and native charts with data references, cached values, labels and text alternatives', async () => {
+    const provider: ParsedSolution = { ...solution, missingDependencies: [] };
+    const consumer: ParsedSolution = {
+      ...solution, metadata: { ...solution.metadata, uniqueName: 'consumer', dependencies: [{ solutionName: 'sample' }] },
+      missingDependencies: [],
+    };
+    const blocked: ParsedSolution = {
+      ...solution, metadata: { ...solution.metadata, uniqueName: 'blocked', dependencies: [{ solutionName: 'unselected' }] },
+      missingDependencies: [],
+    };
+    const plan = analyzeInstallation([provider, consumer, blocked]);
+    const blob = await createInstallationGuideWorkbook(renderInstallationMarkdown(plan), plan);
+    const workbook = await readWorkbook(blob);
+    const rows = XLSX.utils.sheet_to_json<(string | number)[]>(workbook.Sheets.Dashboard, { header: 1 });
+    expect(rows.map((row) => row.slice(0, 2))).toEqual(expect.arrayContaining([
+      ['Selected solutions', 3], ['Ready solutions', 2], ['Blocked solutions', 1],
+      ['Dependency evidence edges', 1], ['Unique provider-consumer pairs', 1],
+      ['Layer 0', 1], ['Layer 1', 1], ['Direct issues to resolve', 1],
+    ]));
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const parser = new XMLParser({ ignoreAttributes: false });
+    const chartPaths = Object.keys(zip.files).filter((path) => /^xl\/charts\/chart\d+\.xml$/.test(path));
+    expect(chartPaths).toHaveLength(4);
+    for (const path of chartPaths) {
+      const xml = await zip.file(path)!.async('string');
+      const chart = parser.parse(xml)['c:chartSpace']['c:chart'];
+      const series = chart['c:plotArea']['c:barChart']['c:ser'];
+      const nameReference = series['c:tx']['c:strRef'];
+      expect(nameReference['c:f']).toMatch(/^'Dashboard'!\$B\$\d+$/);
+      const headerAddress = String(nameReference['c:f']).split('!')[1].replace(/\$/g, '');
+      expect(nameReference['c:strCache']['c:pt']['c:v']).toBe(workbook.Sheets.Dashboard[headerAddress].v);
+      expect(String(nameReference['c:strCache']['c:pt']['c:v'])).not.toMatch(/^Series\s*\d+$/i);
+      expect(chart['c:plotArea']['c:catAx']['c:title']['c:tx']['c:rich']['a:p']['a:r']['a:t']).toBeTruthy();
+      expect(chart['c:plotArea']['c:valAx']['c:title']['c:tx']['c:rich']['a:p']['a:r']['a:t']).toBe(workbook.Sheets.Dashboard[headerAddress].v);
+      for (const axis of ['c:catAx', 'c:valAx']) {
+        expect(chart['c:plotArea'][axis]['c:delete']['@_val']).toBe('0');
+        expect(chart['c:plotArea'][axis]['c:tickLblPos']['@_val']).toBe('nextTo');
+      }
+      const title = chart['c:title']['c:tx']['c:rich']['a:p']['a:r']['a:t'];
+      expect(chart['c:plotArea']['c:barChart']['c:barDir']['@_val']).toBe(title === 'Ready solutions by dependency depth' ? 'col' : 'bar');
+      expect(series['c:cat']['c:strRef']['c:f']).toMatch(/^'Dashboard'!\$A\$\d+:\$A\$\d+$/);
+      expect(series['c:val']['c:numRef']['c:f']).toMatch(/^'Dashboard'!\$B\$\d+:\$B\$\d+$/);
+      expect(chart['c:plotArea']['c:barChart']['c:dLbls']['c:showVal']['@_val']).toBe('1');
+      expect(chart['c:plotArea']['c:barChart']['c:dLbls']['c:showSerName']['@_val']).toBe('0');
+      const formula = String(series['c:val']['c:numRef']['c:f']);
+      const range = XLSX.utils.decode_range(formula.split('!')[1].replace(/\$/g, ''));
+      const values = Array.from({ length: range.e.r - range.s.r + 1 }, (_, index) =>
+        workbook.Sheets.Dashboard[XLSX.utils.encode_cell({ r: range.s.r + index, c: range.s.c })].v);
+      const points = series['c:val']['c:numRef']['c:numCache']['c:pt'];
+      expect((Array.isArray(points) ? points : [points]).map((point) => point['c:v'])).toEqual(values);
+    }
+    const drawingPath = Object.keys(zip.files).find((path) => /^xl\/drawings\/drawing\d+\.xml$/.test(path))!;
+    const drawing = await zip.file(drawingPath)!.async('string');
+    expect(drawing.match(/descr="/g)).toHaveLength(4);
+    expect(drawing).toContain('Data table: &apos;Dashboard&apos;!');
+    expect(drawing).toContain('Ready after target checks: 2; Blocked: 1');
+    expect(drawing).toContain('Target compatibility and availability still require verification.');
+    expect(await readNativeTables(blob, 'Dashboard')).toHaveLength(6);
+    const actions = rows.filter((row) => row.length === 4 && row[1] !== 'Count' && typeof row[1] === 'number');
+    for (const action of actions) {
+      const rowIndex = rows.indexOf(action) + 1;
+      expect(workbook.Sheets.Dashboard[`D${rowIndex}`].l?.Target).toBe(`#'${action[3]}'!A1`);
+      expect(String(action[2]).length).toBeGreaterThan(0);
+    }
+    expect(rows).toContainEqual(['sample v1.0.0.0', 1, 'No selected prerequisites; verify target requirements.', 'Readiness Data']);
+    expect(rows).toContainEqual(['consumer v1.0.0.0', 2, 'sample', 'Readiness Data']);
+    const dashboardXml = await zip.file(`xl/worksheets/sheet${workbook.SheetNames.indexOf('Dashboard') + 1}.xml`)!.async('string');
+    expect(dashboardXml.indexOf('<drawing ')).toBeLessThan(dashboardXml.indexOf('<tableParts '));
+    const contentTypes = await zip.file('[Content_Types].xml')!.async('string');
+    expect(contentTypes).toContain('application/vnd.openxmlformats-officedocument.drawingml.chart+xml');
+  });
+
+  it('bounds dashboard charts without losing the complete layer and prerequisite tables', async () => {
+    const selected = Array.from({ length: 14 }, (_, index): ParsedSolution => ({
+      ...solution, missingDependencies: [],
+      metadata: {
+        ...solution.metadata, uniqueName: `solution${index}`,
+        dependencies: index ? [{ solutionName: `solution${index - 1}` }] : [],
+      },
+    }));
+    const plan = analyzeInstallation(selected);
+    const blob = await createInstallationGuideWorkbook(renderInstallationMarkdown(plan), plan);
+    const workbook = await readWorkbook(blob);
+    const rows = XLSX.utils.sheet_to_json<(string | number)[]>(workbook.Sheets.Dashboard, { header: 1 });
+    expect(rows).toContainEqual(['Layer 13', 1]);
+    expect(rows.filter((row) => /^solution\d+ v/.test(String(row[0])) && row.length === 2)).toHaveLength(13);
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const parser = new XMLParser({ ignoreAttributes: false });
+    const paths = Object.keys(zip.files).filter((path) => /^xl\/charts\/chart\d+\.xml$/.test(path));
+    const charts = await Promise.all(paths.map(async (path) => parser.parse(await zip.file(path)!.async('string'))['c:chartSpace']['c:chart']));
+    const capped = charts.filter((chart) => String(chart['c:title']['c:tx']['c:rich']['a:p']['a:r']['a:t']).includes('(first '));
+    expect(capped.map((chart) => chart['c:plotArea']['c:barChart']['c:ser']['c:cat']['c:strRef']['c:strCache']['c:ptCount']['@_val']))
+      .toEqual(['12', '10']);
+  });
+
+  it('links dashboard actions to structured data when narrative worksheet names collide', async () => {
+    const plan = analyzeInstallation([{ ...solution, missingDependencies: [] }]);
+    const blob = await createInstallationGuideWorkbook('# Guide\n\n## Readiness Data\n\nNarrative section.', plan);
+    const workbook = await readWorkbook(blob);
+    const rows = XLSX.utils.sheet_to_json<(string | number)[]>(workbook.Sheets.Dashboard, { header: 1 });
+    const index = rows.findIndex((row) => row[0] === 'Ready solutions');
+    const target = workbook.Sheets.Dashboard[`D${index + 1}`].l!.Target;
+    expect(target).not.toBe("#'Readiness Data'!A1");
+    const sheetName = target.slice(2, target.lastIndexOf("'"));
+    expect(workbook.Sheets[sheetName].A3.v).toBe('Layer');
+    expect(workbook.Sheets[sheetName].D4.v).toBe('sample');
+  });
+
+  it('keeps empty and fully blocked dashboards explicit without fabricating a readiness layer', async () => {
+    const blocked: ParsedSolution = {
+      ...solution, metadata: { ...solution.metadata, dependencies: [{ solutionName: 'missing' }] }, missingDependencies: [],
+    };
+    for (const selected of [[], [blocked]]) {
+      const plan = analyzeInstallation(selected);
+      const blob = await createInstallationGuideWorkbook(renderInstallationMarkdown(plan), plan);
+      const workbook = await readWorkbook(blob);
+      const rows = XLSX.utils.sheet_to_json<(string | number)[]>(workbook.Sheets.Dashboard, { header: 1 });
+      const pairs = rows.map((row) => row.slice(0, 2));
+      expect(pairs).toContainEqual(['Selected solutions', selected.length]);
+      expect(pairs).toContainEqual(['Ready solutions', 0]);
+      expect(pairs).toContainEqual(['Blocked solutions', selected.length]);
+      expect(rows).toContainEqual([selected.length ? 'No safe import steps. Resolve blockers and regenerate.' : 'No solutions selected.']);
+      expect(rows.some((row) => row[0] === 'Layer 0')).toBe(false);
+      const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+      expect(Object.keys(zip.files).filter((path) => /^xl\/charts\/chart\d+\.xml$/.test(path))).toHaveLength(selected.length ? 2 : 0);
+    }
+  });
+
+  it('saves WCAG AA text contrast, underlined navigation and high-contrast chart marks', async () => {
+    const plan = analyzeInstallation([{ ...solution, missingDependencies: [] }]);
+    const blob = await createInstallationGuideWorkbook(renderInstallationMarkdown(plan), plan);
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const parser = new XMLParser({ ignoreAttributes: false });
+    const styles = parser.parse(await zip.file('xl/styles.xml')!.async('string')).styleSheet;
+    const luminance = (argb: string): number => {
+      const rgb = argb.slice(-6);
+      const channels = [0, 2, 4].map((offset) => {
+        const value = parseInt(rgb.slice(offset, offset + 2), 16) / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+    };
+    const contrast = (foreground: string, background: string): number => {
+      const values = [luminance(foreground), luminance(background)].sort((left, right) => right - left);
+      return (values[0] + 0.05) / (values[1] + 0.05);
+    };
+    for (const style of styles.cellXfs.xf) {
+      const font = styles.fonts.font[Number(style['@_fontId'])];
+      const fill = styles.fills.fill[Number(style['@_fillId'])].patternFill;
+      expect(contrast(font.color?.['@_rgb'] ?? '000000', fill.fgColor?.['@_rgb'] ?? 'FFFFFF')).toBeGreaterThanOrEqual(4.5);
+    }
+    const workbook = await readWorkbook(blob);
+    for (const [index] of workbook.SheetNames.entries()) {
+      const sheet = parser.parse(await zip.file(`xl/worksheets/sheet${index + 1}.xml`)!.async('string')).worksheet;
+      const firstRow = Array.isArray(sheet.sheetData.row) ? sheet.sheetData.row[0] : sheet.sheetData.row;
+      const cell = firstRow.c.find((cell: { '@_r': string }) => cell['@_r'] === 'E1');
+      const font = styles.fonts.font[Number(styles.cellXfs.xf[Number(cell['@_s'])]['@_fontId'])];
+      expect(font).toHaveProperty('u');
+    }
+    for (const path of Object.keys(zip.files).filter((path) => /^xl\/charts\/chart\d+\.xml$/.test(path))) {
+      const chartSpace = parser.parse(await zip.file(path)!.async('string'))['c:chartSpace'];
+      const mark = chartSpace['c:chart']['c:plotArea']['c:barChart']['c:ser']['c:spPr']['a:solidFill']['a:srgbClr']['@_val'];
+      const background = chartSpace['c:spPr']['a:solidFill']['a:srgbClr']['@_val'];
+      expect(contrast(mark, background)).toBeGreaterThanOrEqual(3);
+    }
+  });
 
   it('exports global choice options and component inventory without collection errors', async () => {
     const workbook = await readWorkbook(createSolutionWorkbook({
@@ -113,7 +547,7 @@ describe('Excel solution export', () => {
     expect(byName.get('sample_status')?.[7]).toBe('sample_status');
     expect(byName.get('sample_local')?.[7]).toBe('Local: One (1)');
 
-    const raw = createSolutionWorkbook({ ...withTables } as ParsedSolution);
+    const raw = await createSolutionWorkbook({ ...withTables } as ParsedSolution);
     const styled = XLSX.read(new Uint8Array(await raw.arrayBuffer()), { type: 'array', cellStyles: true });
     expect(styled.Sheets.Tables['!cols']?.[2]?.wch ?? styled.Sheets.Tables['!cols']?.[2]?.width).toBeGreaterThan(40);
   });
@@ -164,12 +598,12 @@ describe('Excel solution export', () => {
     expect(actualPairs).toHaveLength(metadata.flatMap((block) => block.items).length);
     expect(actualPairs).toEqual(expect.arrayContaining(metadata.flatMap((block) => block.items)));
     expect(sheet['!merges']?.map((range) => XLSX.utils.encode_range(range))).toEqual(['B1:D1', 'A3:D3', 'E3:F3', 'G3:H3', 'I3:L3']);
-    expect(sheet['!autofilter']?.ref).toBe('A11:I13');
+    expect(sheet['!autofilter']).toBeUndefined();
     expect(rows.slice(header + 1).map((row) => row[0])).toEqual(['Age', 'Name']);
   });
 
   it('matches the screenshot header colours, fonts and thin grey cell borders in the saved workbook', async () => {
-    const blob = createSolutionWorkbook(withTables);
+    const blob = await createSolutionWorkbook(withTables);
     const data = new Uint8Array(await blob.arrayBuffer());
     const workbook = XLSX.read(data, { type: 'array', cellStyles: true });
     const sheet = workbook.Sheets.Zebra;
@@ -200,20 +634,20 @@ describe('Excel solution export', () => {
       const border = styles.borders.border[Number(style['@_borderId'])];
       for (const side of ['top', 'bottom', 'left', 'right']) {
         expect(border[side], `${address} ${side}`).toEqual({
-          '@_style': 'thin', color: { '@_rgb': '808080' },
+          '@_style': 'thin', color: { '@_rgb': 'FF808080' },
         });
       }
       const font = styles.fonts.font[Number(style['@_fontId'])];
       expect(font.name['@_val']).toBe('Calibri');
       expect(font.color['@_rgb']).toBe(['A1', 'G3', 'H3', 'I3', 'L3'].includes(address)
-        ? 'FFFFFF' : address === 'D6' ? '92400E' : '000000');
+        ? 'FFFFFFFF' : address === 'D6' ? 'FF92400E' : 'FF000000');
       expect(style.alignment['@_wrapText']).toBe('true');
     }
   });
 
   it('keeps long descriptions and unavailable explanations wrapped and highlighted', async () => {
     const description = 'First line\n' + 'A detailed table description. '.repeat(16).trim();
-    const blob = createSolutionWorkbook({
+    const blob = await createSolutionWorkbook({
       ...withTables,
       entities: [{ ...withTables.entities[0], metadataSource: 'local', description }],
     });
@@ -248,24 +682,35 @@ describe('Excel solution export', () => {
         requiredType: 'Table', tableLogicalNames: ['sample_zebra'], solutionUniqueName: 'other_solution',
       }],
     };
-    const workbook = await readWorkbook(createSolutionWorkbook(source, undefined, { generateMissingDependencies: true }));
+    const blob = await createSolutionWorkbook(source, undefined, { generateMissingDependencies: true });
+    const workbook = await readWorkbook(blob);
     const zebra = workbook.Sheets.Zebra;
     const rows = XLSX.utils.sheet_to_json<string[]>(zebra, { header: 1, blankrows: true });
     const header = columnHeaderIndex(rows);
-    const dependencyTitle = rows.findIndex((row) => row[0] === 'Missing Dependencies');
+    const dependencyTitle = rows.findIndex((row) => row[0] === 'Import Dependencies');
     expect(dependencyTitle).toBe(header + source.entities[0].attributes.length + 2);
     expect(rows[dependencyTitle - 1] ?? []).toEqual([]);
     expect(rows.slice(header + 1, dependencyTitle - 1).map((row) => row[0])).toEqual(['Age', 'Customer', 'Name']);
-    expect(rows[dependencyTitle + 2]).toEqual(['Dependent Item', 'Item Type', 'Required Component', 'Required Type', 'Solution']);
-    expect(rows[dependencyTitle + 3]).toEqual(['sample_zebra.sample_customer', 'Column', 'account', 'Table', 'sample']);
+    expect(rows[dependencyTitle + 2]).toEqual(['Dependent Item', 'Item Type', 'Required Component', 'Required Type', 'Solution', 'Status', 'Detail']);
+    expect(rows[dependencyTitle + 3]).toEqual([
+      'sample_zebra.sample_customer', 'Column', 'account', 'Table', 'sample', 'Standard platform component',
+      '–: Standard Dataverse component present in every environment.',
+    ]);
     expect(rows.flat().join(' ')).not.toContain('other_script');
     expect(rows.flat().join(' ')).not.toContain('unrelated_requirement');
-    expect(zebra['!autofilter']?.ref).toBe('A11:I14');
+    const nativeTables = await readNativeTables(blob, 'Zebra');
+    expect(nativeTables).toHaveLength(2);
+    expect(nativeTables[0].autoFilter['@_ref']).toBe('A11:I14');
+    expect(nativeTables[1].tableColumns.tableColumn.map((column: { '@_name': string }) => column['@_name']))
+      .toEqual(expect.arrayContaining(['Status', 'Detail']));
     expect(zebra.E1.l?.Target).toBe("#'Tables'!A1");
     const aardvarkRows = XLSX.utils.sheet_to_json<string[]>(workbook.Sheets.Aardvark, { header: 1 });
-    expect(aardvarkRows).toContainEqual(['Aardvark form', 'Form', 'other_script', 'Web Resource', 'sample']);
+    expect(aardvarkRows).toContainEqual([
+      'Aardvark form', 'Form', 'other_script', 'Web Resource', 'sample', 'Missing',
+      expect.stringContaining('Not found'),
+    ]);
     expect(aardvarkRows.flat()).not.toContain('account');
-    expect(XLSX.utils.sheet_to_json<string[]>(workbook.Sheets.Tables, { header: 1 }).flat()).not.toContain('Missing Dependencies');
+    expect(XLSX.utils.sheet_to_json<string[]>(workbook.Sheets.Tables, { header: 1 }).flat()).not.toContain('Import Dependencies');
   });
 
   it('omits dependency tables by default and provides an explicit empty result when enabled for a table with no columns', async () => {
@@ -273,13 +718,13 @@ describe('Excel solution export', () => {
       ...withTables, entities: [{ ...withTables.entities[0], attributes: [] }], missingDependencies: [],
     };
     const disabled = await readWorkbook(createSolutionWorkbook(source));
-    expect(XLSX.utils.sheet_to_json<string[]>(disabled.Sheets.Zebra, { header: 1 }).flat()).not.toContain('Missing Dependencies');
+    expect(XLSX.utils.sheet_to_json<string[]>(disabled.Sheets.Zebra, { header: 1 }).flat()).not.toContain('Import Dependencies');
     const enabled = await readWorkbook(createSolutionWorkbook(source, undefined, { generateMissingDependencies: true }));
     const rows = XLSX.utils.sheet_to_json<string[]>(enabled.Sheets.Zebra, { header: 1, blankrows: true });
     const header = columnHeaderIndex(rows);
     expect(rows[header + 1] ?? []).toEqual([]);
-    expect(rows[header + 2][0]).toBe('Missing Dependencies');
-    expect(rows[header + 5][0]).toContain('No missing installation/import prerequisites were declared for this table');
+    expect(rows[header + 2][0]).toBe('Import Dependencies');
+    expect(rows[header + 5][0]).toContain('No import prerequisites were declared for this table');
     expect(enabled.Sheets.Zebra['!autofilter']).toBeUndefined();
   });
 
@@ -316,7 +761,7 @@ describe('buildTableMetadataBlocks', () => {
 });
 
 describe('Excel Environment Appendix sheet', () => {
-  const readSheetNames = async (blob: Blob) => XLSX.read(new Uint8Array(await blob.arrayBuffer()), { type: 'array' });
+  const readSheetNames = async (blob: Blob | Promise<Blob>) => XLSX.read(new Uint8Array(await (await blob).arrayBuffer()), { type: 'array' });
 
   it('adds a sectioned Environment sheet only when the solution carries an appendix', async () => {
     expect((await readSheetNames(createSolutionWorkbook(solution))).SheetNames).not.toContain('Environment');

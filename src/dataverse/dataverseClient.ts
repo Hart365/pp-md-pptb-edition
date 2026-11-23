@@ -11,6 +11,11 @@ export const FETCH_XML_PAGE_SIZE = 5000;
 export const FETCH_XML_MAX_PAGES = 20;
 /** Maximum OData rows accepted from a single entity-set or metadata query. */
 export const ODATA_MAX_ROWS = 5000;
+/** Shared across all collectors and solutions, including paged and metadata requests. */
+export const DATAVERSE_REQUEST_CONCURRENCY = 6;
+
+let activeRequests = 0;
+const pendingRequests: Array<() => void> = [];
 
 /** Raised when a query reaches a safety limit, so callers never present truncated data as complete. */
 export class DataverseResultLimitError extends Error {
@@ -35,6 +40,7 @@ let activeAbortSignal: AbortSignal | undefined;
 /**
  * Runs a collection operation with an abort signal that every Dataverse request checks
  * before it is sent. The previous signal is restored afterwards so nested runs are safe.
+ * Concurrent solution workers must share one outer scope, not open overlapping scopes.
  */
 export async function withDataverseAbortSignal<T>(signal: AbortSignal | undefined, operation: () => Promise<T>): Promise<T> {
   const previous = activeAbortSignal;
@@ -56,6 +62,46 @@ export function throwIfDataverseCollectionCancelled(): void {
 export function isCollectionCancelledError(error: unknown): boolean {
   return error instanceof DataverseCollectionCancelledError
     || (error instanceof Error && error.name === 'AbortError');
+}
+
+/** Limits host requests globally; queued requests are discarded immediately on cancellation. */
+export async function runDataverseRequest<T>(operation: () => Promise<T>): Promise<T> {
+  const signal = activeAbortSignal;
+  if (signal?.aborted) throw new DataverseCollectionCancelledError();
+  await new Promise<void>((resolve, reject) => {
+    const start = () => {
+      signal?.removeEventListener('abort', cancel);
+      activeRequests += 1;
+      resolve();
+    };
+    const cancel = () => {
+      const index = pendingRequests.indexOf(start);
+      if (index >= 0) pendingRequests.splice(index, 1);
+      reject(new DataverseCollectionCancelledError());
+    };
+    if (activeRequests < DATAVERSE_REQUEST_CONCURRENCY) start();
+    else {
+      pendingRequests.push(start);
+      signal?.addEventListener('abort', cancel, { once: true });
+    }
+  });
+  try {
+    if (signal?.aborted) throw new DataverseCollectionCancelledError();
+    const result = await operation();
+    if (signal?.aborted) throw new DataverseCollectionCancelledError();
+    return result;
+  } finally {
+    activeRequests -= 1;
+    pendingRequests.shift()?.();
+  }
+}
+
+/** Drain sibling collectors before restoring the run's shared cancellation context. */
+export async function waitForDataverseOperations<T extends readonly unknown[] | []>(
+  operations: T,
+): Promise<{ -readonly [P in keyof T]: Awaited<T[P]> }> {
+  await Promise.allSettled(operations);
+  return Promise.all(operations);
 }
 
 /** Escapes a value for safe inclusion in FetchXML attribute or text content. */
@@ -227,7 +273,7 @@ export async function fetchXmlQuery(fetchXml: string): Promise<Record<string, un
   if (!fetchRoot) throw new Error('Invalid FetchXML: missing fetch root element.');
   throwIfDataverseCollectionCancelled();
   if (/\btop\s*=/i.test(fetchRoot[1])) {
-    const result = await window.dataverseAPI.fetchXmlQuery(fetchXml);
+    const result = await runDataverseRequest(() => window.dataverseAPI.fetchXmlQuery(fetchXml));
     return result.value;
   }
 
@@ -235,7 +281,7 @@ export async function fetchXmlQuery(fetchXml: string): Promise<Record<string, un
   let pagingCookie: string | undefined;
   for (let page = 1; page <= FETCH_XML_MAX_PAGES; page += 1) {
     throwIfDataverseCollectionCancelled();
-    const result = await window.dataverseAPI.fetchXmlQuery(withFetchXmlPage(fetchXml, page, pagingCookie));
+    const result = await runDataverseRequest(() => window.dataverseAPI.fetchXmlQuery(withFetchXmlPage(fetchXml, page, pagingCookie)));
     rows.push(...result.value);
     const moreRecords = asOptionalBoolean('@Microsoft.Dynamics.CRM.morerecords' in result
       ? result['@Microsoft.Dynamics.CRM.morerecords'] : undefined);
@@ -256,7 +302,7 @@ export async function fetchXmlQuery(fetchXml: string): Promise<Record<string, un
 /** Reads a single metadata definition; some host versions wrap the record in `value`. */
 export async function readMetadataRecord(query: string): Promise<Record<string, unknown>> {
   throwIfDataverseCollectionCancelled();
-  const response: unknown = await window.dataverseAPI.queryData(query);
+  const response: unknown = await runDataverseRequest(() => window.dataverseAPI.queryData(query));
   if (!isRecord(response)) throw new Error('Dataverse returned an invalid metadata response.');
   const record: unknown = Array.isArray(response.value) ? response.value[0] : isRecord(response.value) ? response.value : response;
   if (!isRecord(record)) throw new Error('Dataverse did not return the requested metadata definition.');
@@ -266,7 +312,7 @@ export async function readMetadataRecord(query: string): Promise<Record<string, 
 /** Reads a metadata collection; metadata endpoints return all matches and reject `$top`. */
 export async function queryMetadataCollection(query: string): Promise<Record<string, unknown>[]> {
   throwIfDataverseCollectionCancelled();
-  const response: unknown = await window.dataverseAPI.queryData(query);
+  const response: unknown = await runDataverseRequest(() => window.dataverseAPI.queryData(query));
   if (!isRecord(response) || !Array.isArray(response.value) || !response.value.every(isRecord)) {
     throw new Error('Dataverse returned an invalid metadata collection.');
   }
@@ -286,7 +332,7 @@ export async function queryDataverse(odataQuery: string): Promise<Record<string,
   const boundedQuery = /(?:\?|&)\$top=/i.test(odataQuery)
     ? odataQuery
     : `${odataQuery}${separator}$top=${ODATA_MAX_ROWS}`;
-  const result = await window.dataverseAPI.queryData(boundedQuery);
+  const result = await runDataverseRequest(() => window.dataverseAPI.queryData(boundedQuery));
   if (result.value.length >= ODATA_MAX_ROWS) {
     throw new DataverseResultLimitError(
       `OData results reached the ${ODATA_MAX_ROWS}-row safety limit and may be incomplete. Narrow the selected solution or collection scope.`,

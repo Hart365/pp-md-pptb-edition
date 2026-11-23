@@ -2,6 +2,37 @@
 
 This file records release highlights. For complete details, use the repository history and release information.
 
+## 1.2.3 - Unreleased
+
+- Show a visible processing indicator and real generation/calculation stages after solution collection reaches 100%, with announced status updates.
+- Remove redundant Managed/Unmanaged suffixes where export tables already contain a dedicated type column. Refine the installation dashboard with linked next actions, initial import steps, prerequisite impact, appropriate bar/column charts and explicit series, category and axis labels.
+- Merge installation-workbook contents into Overview, add linked contents and a Back to Contents control on every guide worksheet, remove Markdown Back to Top text, and apply shared styling, wrapped text and saved frozen panes.
+- Export non-empty solution and guide datasets as uniquely named `table_` Excel Tables with column headers and independent filters. Add an installation Dashboard with summary figures and native, labelled charts backed by visible tables and descriptive alternatives; retain explicit target-verification caveats and accessibility verification limits.
+- Continue document generation in an explicitly reported local compatibility mode when the host cannot run Web Workers, retaining collected Dataverse models and local ZIP bytes instead of failing after collection reaches 100%.
+- Parse local solution ZIPs and generate individual documents in bounded, embedded Web Workers. Keep shared enrichment and installation analysis consistent, cancel superseded settings updates, and preserve complete evidence across worker boundaries for Excel exports.
+- Collect up to two Dataverse solutions concurrently, sharing a six-request limit across collectors. Retain per-solution progress, errors, cancellation and deterministic result ordering before generating combined documents.
+- Fix Excel export failures for oversized installation-guide and solution text: preserve complete values in linked, numbered continuation parts within Excel's per-cell text limit.
+- Share installation dependency analysis across the guide, bounded provider-first, readiness, cycle and blocker diagrams, and individual and batch Excel workbooks. Add structured node, edge, cycle, readiness, blocker, target and source-evidence worksheets without embedding diagrams or Mermaid source.
+- Add scoped component-inventory charts and explicit static reference diagrams with accompanying tables; improve ERD evidence labels and diagram captions without inferring primary keys or runtime execution.
+- Upgrade Mermaid to 12.3.0, preserve classic/Dagre rendering with SVG text labels and theme backgrounds, prevent canvas failures from hanging diagram exports, and require Node.js 22.12+ for development and CI builds.
+- Add an optional provider-first Solution Installation Guide for the full selected solution set, including blockers, environment prerequisites and verification notes.
+- Classify declared import dependencies against selected ZIPs, component identities, standard platform components, Microsoft-managed solutions and application packages.
+- Add import-dependency status and detail columns to Excel table worksheets; keep raw collection errors in Diagnostics.
+- Add manifest root-component, solution-dependency and malformed-entry parsing, plus connected Dataverse component-ID matching.
+- Identify missing tables/columns by logical/schema name, display label and component ID; show source-environment solution memberships in the installation guide's **Found in** column with explicit lookup status.
+- Search every accessible source-environment solution (including parent tables that include all subcomponents) for the selected solutions' missing items; items found in a selected solution now set the install order, and the guide adds a **Where Missing Items Were Found** section naming the solution to add for each missing item.
+- Fix missing dependencies being flagged when they belong to a selected solution: forms, views and other subcomponents of tables included with all subcomponents now match by parent table name when Dataverse omits the parent ID, system forms match across component types 24/60, and a single unresolvable parent table no longer aborts the environment-wide search.
+- Document entity relationships (component type 10) in connected mode instead of reporting each as "could not be documented": relationships between two documented tables stay in those tables' Relationships sections, and others (for example, to system tables) are listed in an **Entity Relationships** table under Additional Solution Components.
+- Fix diagnostics: each solution's report no longer includes other selected solutions' warnings, and a component collection failure is listed once rather than also as a parse warning.
+- Document Display Strings (type 22) and Saved Query Visualisations (type 59) from their Dataverse records instead of reporting them as unsupported components.
+- Fix the source-environment parent-table lookup, which passed table logical names as metadata IDs and failed with "Error in query syntax"; GUID-only columns and relationships now match the selected solutions' include-all-subcomponents tables by metadata ID, and missing relationships, plugin-step columns and solution-aware components (for example, environment variables) are labelled with their names and tables.
+- Fix relationship dependency metadata queries that used the unsupported `$top` option and omitted subtype-specific related tables. Search both ends of one-to-many and many-to-many relationships for include-all-table providers, and report partial searches explicitly while retaining known matches when parent-table resolution or membership queries fail.
+- Retrieve connection-reference logical and display names separately, rather than reporting the display label as a schema name in missing-dependency rows.
+- Add a linked Table of Contents and Back to Top links to the Solution Installation Guide, show prerequisite step numbers in the installation order, and mark each selected-solution dependency as resolved by the installation order or as a blocker (blocked provider or circular dependency).
+- Open each solution's diagnostics directly from the sidebar's **Diagnostics and Dependencies** panel, without downloading them.
+- Explain circular dependencies with consumer/provider component evidence, retain complete connected component IDs and distinguish table shells from full definitions when ordering selected solutions.
+- Persist the opt-in guide setting in saved documentation configurations and include generated reports in Markdown, HTML, PDF and batch exports.
+
 ## 1.2.2 - 2026-10-28
 
 - Add an Accessibility commitment covering the WCAG 2.2 AA target, known limitations, verification gaps, and ways to report barriers.

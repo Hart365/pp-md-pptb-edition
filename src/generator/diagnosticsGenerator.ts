@@ -9,7 +9,9 @@ export function generateDiagnosticsMarkdown(solution: ParsedSolution): string {
       sections.push([heading(2, title), '', ...[...new Set(messages)].map((message) => `- ${mdEscape(message)}`), ''].join('\n'));
     }
   };
-  add('Parse Warnings', solution.warnings);
+  // Component failures are listed once, under Component Collection Issues, rather than also as parse warnings.
+  const componentErrors = new Set((solution.unmappedComponents ?? []).map((component) => component.error).filter(Boolean));
+  add('Parse Warnings', solution.warnings.filter((warning) => !componentErrors.has(warning)));
   add('Component Collection Issues', (solution.unmappedComponents ?? []).map((component) =>
     `${component.componentTypeName || 'Unknown'} (${component.componentType}), ${component.objectId}: ${component.error || 'No detailed collector is available'}`));
   add('Environment Variable Collection Issues', solution.environmentVariables

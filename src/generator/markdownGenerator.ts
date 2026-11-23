@@ -10,6 +10,7 @@
  */
 
 import type {
+  DocumentedSolutionComponent,
   ParsedSolution,
   EntityDefinition,
   ProcessDefinition,
@@ -42,13 +43,16 @@ import { availableTableMetadataBlocks } from './tableMetadata';
 import { blockquote, heading, headingAnchor, mdEscape, sortByLabel } from './markdownFormatting';
 import { consolidateSolutions, isDocumentedApp, mergeByKey, stripTrailingGuid, uniqueStrings } from './solutionConsolidator';
 import { appendBackToTopLinks } from './documentSplitter';
+import { generateDependencyReportMarkdown as generateImportDependencyReportMarkdown } from './localDocumentation';
+import { solutionVisualSections } from './solutionDiagrams';
+import { flowchartLabel, renderBoundedFlowcharts, type FlowchartEdge, type FlowchartNode } from './flowchartDiagram';
 
 // Re-exported so existing imports of the generator module remain stable after the module split.
 export { consolidateSolutions, didPeerGapFillAddData, fillSolutionGapsFromPeerSolutions } from './solutionConsolidator';
 export { extractDiagramsDocument, splitDiagramsDocument, splitMarkdownByCategory, type MarkdownCategoryFile } from './documentSplitter';
 export { generateDiagnosticsMarkdown } from './diagnosticsGenerator';
 import { ENVIRONMENT_APPENDIX_HEADING, generateEnvironmentAppendixSection } from './sections/environmentAppendixSection';
-import { collectMissingDependencies, missingDependenciesNotice, MISSING_DEPENDENCIES_NOTE } from './missingDependencies';
+export { generateInstallationMarkdown } from './localDocumentation';
 
 export interface MarkdownGenerationOptions {
   erdMode?: 'compact' | 'detailed-relationships';
@@ -58,13 +62,27 @@ export interface MarkdownGenerationOptions {
   includeDefaultColumns?: boolean;
   scope?: Partial<DocumentationScope>;
   documentationSettings?: Partial<DocumentationSettings>;
+  dependencyContext?: ParsedSolution[];
 }
 
 function generateAdditionalComponentsSection(solution: ParsedSolution, options: MarkdownGenerationOptions): string {
   const components = solution.solutionComponents ?? [];
   if (components.length === 0) return '';
   const lines = [heading(2, 'Additional Solution Components'), '', '_Solution-scoped configuration records, identified using Dataverse metadata._', ''];
-  for (const component of sortByLabel(components, (item) => `${item.componentTypeName} ${item.name}`)) {
+  const relationships = components.filter((item) => item.componentType === 10);
+  if (relationships.length > 0) {
+    const value = (component: DocumentedSolutionComponent, ...names: string[]) =>
+      mdEscape(component.properties.find((property) => names.includes(property.name))?.value ?? '') || '-';
+    lines.push(heading(3, 'Entity Relationships'), '',
+      '_Relationships in this solution that link to a table documented elsewhere (for example, system tables)._', '',
+      '| Schema Name | Type | Primary / First Table | Related / Second Table | Lookup Column | Cascade Delete |',
+      '|-------------|------|-----------------------|------------------------|---------------|----------------|');
+    for (const component of sortByLabel(relationships, (item) => item.name)) {
+      lines.push(`| ${mdEscape(component.name)} | ${value(component, 'Relationship Type')} | ${value(component, 'Primary (Referenced) Table', 'First Table')} | ${value(component, 'Related (Referencing) Table', 'Second Table')} | ${value(component, 'Lookup Column')} | ${value(component, 'Cascade Delete')} |`);
+    }
+    lines.push('');
+  }
+  for (const component of sortByLabel(components.filter((item) => item.componentType !== 10), (item) => `${item.componentTypeName} ${item.name}`)) {
     lines.push(heading(3, `${component.componentTypeName}: ${component.name}`), '');
     lines.push('| Property | Value |', '|----------|-------|');
     lines.push(`| Component Type | ${component.componentType} (${mdEscape(component.componentTypeName)}) |`);
@@ -128,6 +146,7 @@ export interface DocumentationSecurityRoleFilters {
 
 export interface DocumentationSettings {
   generateMissingDependencies: boolean;
+  generateInstallationGuide: boolean;
   metadata: DocumentationMetadataSettings;
   securityRoleFilters: DocumentationSecurityRoleFilters;
   separateDiagramsDocument: boolean;
@@ -141,12 +160,31 @@ export type MermaidColourTheme = 'neutral' | 'default' | 'dark' | 'forest' | 'ba
 
 export const DEFAULT_DOCUMENTATION_SETTINGS: DocumentationSettings = {
   generateMissingDependencies: false,
+  generateInstallationGuide: false,
   metadata: { includeDefaultColumns: true, excludeVirtualAttributes: false, attributeSelectionMode: 'all', manualAttributes: [], includeTypeColumn: true, includeRequiredLevelInfo: true, includeCustomColumn: true, includeAuditInfo: true, includeNotesColumn: true, includeDescriptionColumn: true, includeAdvancedFind: false, includeFieldSecurity: false, includeMetadataSource: false },
   securityRoleFilters: { onlyTablesInCurrentSolution: false, onlyCustomTables: false },
   separateDiagramsDocument: false,
   createConsolidatedDocument: true,
   diagramColourTheme: 'neutral',
 };
+
+export function normalizeDocumentationSettings(value: unknown): DocumentationSettings {
+  const settings = value && typeof value === 'object' ? value as Partial<DocumentationSettings> : {};
+  return {
+    ...DEFAULT_DOCUMENTATION_SETTINGS,
+    ...settings,
+    metadata: {
+      ...DEFAULT_DOCUMENTATION_SETTINGS.metadata,
+      ...settings.metadata,
+      manualAttributes: Array.isArray(settings.metadata?.manualAttributes)
+        ? settings.metadata.manualAttributes : DEFAULT_DOCUMENTATION_SETTINGS.metadata.manualAttributes,
+    },
+    securityRoleFilters: {
+      ...DEFAULT_DOCUMENTATION_SETTINGS.securityRoleFilters,
+      ...settings.securityRoleFilters,
+    },
+  };
+}
 
 /** Controls optional documentation sections without changing collection scope. */
 export interface DocumentationScope {
@@ -623,7 +661,11 @@ function generateHeader(
  * @param solution - Parsed solution data
  * @returns Markdown ToC string
  */
-function generateTableOfContents(solution: ParsedSolution, options: MarkdownGenerationOptions): string {
+function generateTableOfContents(
+  solution: ParsedSolution,
+  options: MarkdownGenerationOptions,
+  visuals: ReturnType<typeof solutionVisualSections>,
+): string {
   const lines: string[] = [heading(2, 'Table of Contents'), ''];
   const documentedApps = solution.apps.filter(isDocumentedApp);
   const dataverseInsightsCount = solution.dataverseInsights
@@ -638,7 +680,9 @@ function generateTableOfContents(solution: ParsedSolution, options: MarkdownGene
   const sharePointSectionCount = sharePointConnectionRefs.length + sharePointApps.length + sharePointProcesses.length;
 
   const sections: Array<{ label: string; count: number }> = [
-    { label: 'Entity Relationship Diagram',    count: includeDiagrams(options) ? solution.entities.length : 0 },
+    { label: 'Solution Component Inventory',  count: visuals.inventory ? 1 : 0 },
+    { label: 'Recorded Artifact References',   count: visuals.references ? 1 : 0 },
+    { label: 'Entity Relationship Diagram',    count: includeDiagrams(options) ? solution.entities.filter((entity) => !entity.enrichedFromDataverse).length : 0 },
     { label: 'Tables & Columns',               count: solution.entities.length },
     { label: 'Global Option Sets',             count: solution.optionSets.length },
     { label: 'Forms & Views',                  count: solution.forms.length + solution.views.length },
@@ -662,7 +706,7 @@ function generateTableOfContents(solution: ParsedSolution, options: MarkdownGene
     { label: 'Dataverse Deep Insights',        count: dataverseInsightsCount },
     { label: 'Additional Solution Components', count: solution.solutionComponents?.length ?? 0 },
     { label: 'Other Solution Components',     count: solution.unmappedComponents?.length ?? 0 },
-    { label: 'Missing Dependencies',           count: documentationSettings(options).generateMissingDependencies ? 1 : 0 },
+    { label: 'Import Dependencies',             count: documentationSettings(options).generateMissingDependencies ? 1 : 0 },
     { label: ENVIRONMENT_APPENDIX_HEADING,       count: solution.environmentAppendix ? 1 : 0 },
   ];
 
@@ -694,17 +738,17 @@ function generateERD(
   if (!includeDiagrams(options)) return '';
   if (entities.length === 0) return '';
 
+  // Context-only tables are not components of this solution.
+  const solutionEntities = entities.filter((e) => !e.enrichedFromDataverse);
+  if (!solutionEntities.length) return '';
   const lines: string[] = [
     heading(2, 'Entity Relationship Diagram'),
     '',
-    '> ERDs use Mermaid `erDiagram` syntax with top-down layout and crow\'s foot relationship lines.',
+    '> ERDs use Mermaid `erDiagram` syntax with crow\'s foot relationships. Only documented solution tables and relationships between them are shown; context-only and external tables are excluded. Detailed views show at most 12 available columns per table. Lookup targets are marked FK when recorded; primary keys are not inferred from required fields.',
     '',
   ];
 
   const mode = options.erdMode ?? 'detailed-relationships';
-  // Only plot entities that are genuinely part of the solution – exclude any
-  // that were appended purely as cross-solution reference context.
-  const solutionEntities = entities.filter((e) => !e.enrichedFromDataverse);
   const includedNames = new Set(solutionEntities.map((e) => e.logicalName.toLowerCase()));
   const entityMap = new Map(solutionEntities.map((entity) => [entity.logicalName.toLowerCase(), entity]));
 
@@ -754,8 +798,13 @@ function generateERD(
     });
   });
 
-  const buildDiagram = (entityNames: string[], rels: ErRelationship[]): string => {
-    const diagram: string[] = ['erDiagram', '  direction TB'];
+  const buildDiagram = (entityNames: string[], rels: ErRelationship[], title = 'Entity Relationship Diagram'): string => {
+    const diagram: string[] = [
+      'erDiagram',
+      `  accTitle: ${flowchartLabel(title)}`,
+      '  accDescr: Documented solution tables and their recorded relationships. The tables and columns sections provide the text equivalent.',
+      '  direction TB',
+    ];
 
     entityNames.forEach((entityName) => {
       const entity = entityMap.get(entityName);
@@ -789,17 +838,17 @@ function generateERD(
         /id$/i.test(attr.name),
       ).slice(0, 12);
 
-      diagram.push(displayLabel ? `  ${entityId}["${displayLabel}"] {` : `  ${entityId} {`);
       if (attrsToShow.length === 0) {
-        diagram.push('    string logical_name PK');
-      } else {
-        attrsToShow.forEach((attr) => {
-          const attrType = attr.type === AttributeType.Unknown ? 'string' : attr.type.toString().toLowerCase();
-          const attrName = erEntityId(attr.name);
-          const marker = attr.required ? ' PK' : (attr.lookupTarget ? ' FK' : '');
-          diagram.push(`    ${attrType} ${attrName}${marker}`);
-        });
+        diagram.push(displayLabel ? `  ${entityId}["${displayLabel}"]` : `  ${entityId}`);
+        return;
       }
+      diagram.push(displayLabel ? `  ${entityId}["${displayLabel}"] {` : `  ${entityId} {`);
+      attrsToShow.forEach((attr) => {
+        const attrType = attr.type.toString().toLowerCase();
+        const attrName = erEntityId(attr.name);
+        const marker = attr.lookupTarget ? ' FK' : '';
+        diagram.push(`    ${attrType} ${attrName}${marker}`);
+      });
       diagram.push('  }');
     });
 
@@ -856,7 +905,7 @@ function generateERD(
     const chunkEntities = Array.from(new Set(chunk.flatMap((rel) => [rel.from, rel.to]))).sort();
     lines.push(heading(3, `ERD Relationship Map (Part ${index + 1})`));
     lines.push('');
-    lines.push(mermaidBlock(buildDiagram(chunkEntities, chunk), `Entity Relationship Diagram Part ${index + 1}`));
+    lines.push(mermaidBlock(buildDiagram(chunkEntities, chunk, `Entity Relationship Diagram Part ${index + 1}`), `Entity Relationship Diagram Part ${index + 1}`));
     lines.push('');
   });
 
@@ -881,7 +930,7 @@ function generateERD(
     const hubLabel = entityMap.get(hubName)?.displayName || hubName;
     lines.push(heading(3, `Focused ERD: ${hubLabel} (${relCount} relationships)`));
     lines.push('');
-    lines.push(mermaidBlock(buildDiagram(focusedEntities.sort(), focusedEdges), `Focused ERD for ${hubLabel}`));
+    lines.push(mermaidBlock(buildDiagram(focusedEntities.sort(), focusedEdges, `Focused ERD for ${hubLabel}`), `Focused ERD for ${hubLabel}`));
     lines.push('');
   });
 
@@ -1932,6 +1981,7 @@ function generatePluginsSection(assemblies: PluginAssemblyDefinition[]): string 
 function generateDataverseInsightsSection(
   solution: ParsedSolution,
   entityMap: Map<string, string>,
+  options: MarkdownGenerationOptions,
 ): string {
   if (!solution.dataverseInsights) return '';
 
@@ -2116,7 +2166,6 @@ function generateDataverseInsightsSection(
       normalizedDependencyEdges,
       (edge) => `${edge.dependentType}:${edge.dependentName}:${edge.requiredType}:${edge.requiredName}`,
     )
-      .slice(0, 120)
       .forEach((edge) => {
         const requiredLabel = edge.requiredType === 'Table'
           ? entityDisplayLabel(edge.requiredName, entityMap)
@@ -2130,14 +2179,38 @@ function generateDataverseInsightsSection(
       });
     lines.push('');
 
-    const mermaidLines: string[] = ['flowchart LR'];
-    normalizedDependencyEdges.slice(0, 80).forEach((edge, index) => {
-      const fromId = `dep_${index}_from`;
-      const toId = `dep_${index}_to`;
-      mermaidLines.push(`  ${fromId}["${mermaidLabel(`${edge.dependentType}: ${edge.dependentName}`)}"] --> ${toId}["${mermaidLabel(`${edge.requiredType}: ${edge.requiredName}`)}"]`);
-    });
-    lines.push(mermaidBlock(mermaidLines.join('\n'), 'Dependency and Layering Graph'));
-    lines.push('');
+    if (includeDiagrams(options)) {
+      const inScope = (type: string): boolean => {
+        const value = type.toLowerCase();
+        if (/agent|model|custom api|desktop flow|dataflow|offline profile/.test(value)) return includeScope(options, 'modernArtifacts');
+        if (/process|workflow|flow/.test(value)) return includeScope(options, 'flows');
+        if (/\bapp(?:lication)?\b/.test(value)) return includeScope(options, 'apps');
+        if (/connector|connection|environment variable/.test(value)) return includeScope(options, 'integration');
+        if (/plugin/.test(value)) return includeScope(options, 'plugins');
+        if (/security|role|profile/.test(value)) return includeScope(options, 'security');
+        if (/report|dashboard/.test(value)) return includeScope(options, 'reports');
+        if (/web resource/.test(value)) return includeScope(options, 'webResources');
+        return true;
+      };
+      const nodes = new Map<string, FlowchartNode>();
+      const edges: FlowchartEdge[] = [];
+      normalizedDependencyEdges.filter((edge) => inScope(edge.dependentType) && inScope(edge.requiredType)).forEach((edge) => {
+        const from = JSON.stringify([edge.dependentType.toLowerCase(), edge.dependentName.toLowerCase()]);
+        const to = JSON.stringify([edge.requiredType.toLowerCase(), edge.requiredName.toLowerCase()]);
+        nodes.set(from, { key: from, label: `${edge.dependentType}: ${edge.dependentName}` });
+        nodes.set(to, { key: to, label: `${edge.requiredType}: ${edge.requiredName}` });
+        edges.push({ from, to, label: 'recorded relationship' });
+      });
+      if (nodes.size) {
+        lines.push('Arrows point from the dependent artefact to the recorded reference or dependency. This static view is not runtime execution or a solution installation order.', '');
+        lines.push(...renderBoundedFlowcharts(
+          'Dataverse dependency and reference graph',
+          'Arrows show recorded static relationships, not runtime execution or installation order. The accompanying table contains the evidence.',
+          [...nodes.values()],
+          edges,
+        ));
+      }
+    }
   }
 
   lines.push(heading(3, 'Security Privilege Summary'));
@@ -2256,20 +2329,11 @@ function generateUnmappedComponentsSection(solution: ParsedSolution): string {
 // Public API
 // ---------------------------------------------------------------------------
 
-function generateMissingDependenciesSection(solution: ParsedSolution): string {
-  const dependencies = collectMissingDependencies(solution);
-  const lines = [heading(2, 'Missing Dependencies'), '', MISSING_DEPENDENCIES_NOTE, ''];
-  const notice = missingDependenciesNotice(solution);
-  if (notice) lines.push('_Dependency information is unavailable or incomplete._', '');
-  if (dependencies.length === 0 && !notice) {
-    lines.push('_No missing installation/import prerequisites were declared for this solution._', '');
-  } else if (dependencies.length > 0) {
-    lines.push('| Dependent Item | Item Type | Required Component | Required Type | Related Tables | Solution |');
-    lines.push('|----------------|-----------|--------------------|---------------|----------------|----------|');
-    dependencies.forEach((dependency) => lines.push(`| ${mdEscape(dependency.dependentName)} | ${mdEscape(dependency.dependentType)} | ${mdEscape(dependency.requiredParent ? `${dependency.requiredParent}.${dependency.requiredName}` : dependency.requiredName)} | ${mdEscape(dependency.requiredType)} | ${mdEscape(dependency.tableLogicalNames.join(', ')) || '–'} | ${mdEscape(dependency.solutionUniqueName)} |`));
-    lines.push('');
-  }
-  return lines.join('\n');
+function generateMissingDependenciesSection(solution: ParsedSolution, options: MarkdownGenerationOptions): string {
+  return generateImportDependencyReportMarkdown(solution, {
+    dependencyContext: options.dependencyContext,
+    headingLevel: 2,
+  });
 }
 
 /**
@@ -2285,10 +2349,22 @@ export function generateMarkdown(
 ): string {
   const entityMap = buildEntityDisplayMap(solution.entities);
   const attributeDisplayMap = buildAttributeDisplayMap(solution.entities);
+  const visuals = solutionVisualSections(solution, {
+    flows: includeScope(options, 'flows'),
+    apps: includeScope(options, 'apps'),
+    security: includeScope(options, 'security'),
+    integration: includeScope(options, 'integration'),
+    plugins: includeScope(options, 'plugins'),
+    reports: includeScope(options, 'reports'),
+    webResources: includeScope(options, 'webResources'),
+    modernArtifacts: includeScope(options, 'modernArtifacts'),
+  }, includeDiagrams(options));
 
   const sections: string[] = [
     generateHeader(solution, options.documentContext, options.enrichmentIndicators),
-    generateTableOfContents(solution, options),
+    generateTableOfContents(solution, options, visuals),
+    visuals.inventory,
+    visuals.references,
     generateERD(solution.entities, options),
     generateEntitiesSection(solution.entities, solution.optionSets, entityMap, options, solution.forms),
     generateOptionSetsSection(solution.optionSets),
@@ -2302,10 +2378,10 @@ export function generateMarkdown(
     includeScope(options, 'integration') ? generateSharePointDataSourcesSection(solution) : '',
     includeScope(options, 'reports') ? generateReportsSection(solution.reports, solution.dashboards) : '',
     includeScope(options, 'plugins') ? generatePluginsSection(solution.pluginAssemblies) : '',
-    generateDataverseInsightsSection(solution, entityMap),
+    generateDataverseInsightsSection(solution, entityMap, options),
     generateAdditionalComponentsSection(solution, options),
     generateUnmappedComponentsSection(solution),
-    documentationSettings(options).generateMissingDependencies ? generateMissingDependenciesSection(solution) : '',
+    documentationSettings(options).generateMissingDependencies ? generateMissingDependenciesSection(solution, options) : '',
     generateEnvironmentAppendixSection(solution.environmentAppendix),
   ];
 
@@ -2489,7 +2565,7 @@ export function generateConsolidatedMarkdown(
     generateUnmappedComponentsSection(consolidated),
   );
   if (documentationSettings(options).generateMissingDependencies) {
-    lines.push(generateMissingDependenciesSection(consolidated));
+    lines.push(generateMissingDependenciesSection(consolidated, options));
   }
   const body = lines.join('\n');
   const tocHeadings = [...body.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
@@ -2515,185 +2591,8 @@ export function generateDependencyReportMarkdown(
   solution: ParsedSolution,
   options: MarkdownGenerationOptions = {},
 ): string {
-  const entityMap = buildEntityDisplayMap(solution.entities);
-  const lines: string[] = [];
-
-  const contextSection = generateDocumentContextSection(options.documentContext);
-  if (contextSection) {
-    lines.push(contextSection);
-  }
-
-  lines.push(
-    heading(1, `Dependency Report: ${solution.metadata.displayName}`),
-    '',
-    `> Generated on: ${new Date().toLocaleString('en-GB')}`,
-    '',
-    heading(2, 'Solution Metadata'),
-    '',
-    `- **Unique Name:** ${mdEscape(solution.metadata.uniqueName)}`,
-    `- **Version:** ${mdEscape(solution.metadata.version)}`,
-    `- **Publisher:** ${mdEscape(solution.metadata.publisherName)}`,
-    `- **Type:** ${solution.metadata.isManaged ? 'Managed' : 'Unmanaged'}`,
-    '',
-    heading(2, 'Dependency and Layering Analysis'),
-    '',
-  );
-
-  const layers = [
-    { name: 'Data Layer', artifacts: solution.entities.length },
-    { name: 'Presentation Layer', artifacts: solution.forms.length + solution.views.length + solution.apps.length + solution.dashboards.length },
-    { name: 'Automation Layer', artifacts: solution.processes.length + solution.pluginAssemblies.reduce((total, assembly) => total + assembly.steps.length, 0) },
-    { name: 'Integration Layer', artifacts: solution.connectionReferences.length + solution.environmentVariables.length + solution.webResources.length + solution.reports.length },
-  ];
-
-  lines.push('| Layer | Artefact Count |');
-  lines.push('|-------|----------------|');
-  layers.forEach((layer) => lines.push(`| ${layer.name} | ${layer.artifacts} |`));
-  lines.push('');
-
-  const runtimeEdges: DataverseDependencyEdge[] = [];
-
-  const matchFlowValues = (flow: object | undefined, candidates: string[]) => {
-    if (!flow || candidates.length === 0) return [];
-    const body = JSON.stringify(flow).toLowerCase();
-    return Array.from(new Set(candidates.filter((candidate) => body.includes(candidate.toLowerCase()))));
-  };
-
-  solution.forms.forEach((form) => {
-    if (!form.entityLogicalName) return;
-    runtimeEdges.push({
-      dependentName: form.displayName || form.name,
-      dependentType: 'Form',
-      requiredName: form.entityLogicalName,
-      requiredType: 'Table',
-    });
+  return generateImportDependencyReportMarkdown(solution, {
+    dependencyContext: options.dependencyContext,
+    headingLevel: 1,
   });
-
-  solution.views.forEach((view) => {
-    if (!view.entityLogicalName) return;
-    runtimeEdges.push({
-      dependentName: view.displayName || view.name,
-      dependentType: 'View',
-      requiredName: view.entityLogicalName,
-      requiredType: 'Table',
-    });
-  });
-
-  solution.apps.forEach((app) => {
-    const appName = appTitle(app);
-    (app.entities ?? []).forEach((entityName) => {
-      runtimeEdges.push({
-        dependentName: appName,
-        dependentType: 'App',
-        requiredName: entityName,
-        requiredType: 'Table',
-      });
-    });
-    (app.connectors ?? []).forEach((connectorName) => {
-      runtimeEdges.push({
-        dependentName: appName,
-        dependentType: 'App',
-        requiredName: connectorName,
-        requiredType: 'Connector',
-      });
-    });
-  });
-
-  const connectionRefCandidates = solution.connectionReferences.flatMap((reference) => [reference.name, reference.displayName]).filter((value): value is string => !!value);
-  const envVarCandidates = solution.environmentVariables.flatMap((envVar) => [envVar.schemaName, envVar.displayName]).filter((value): value is string => !!value);
-
-  solution.processes.forEach((process) => {
-    const processName = processTitle(process);
-    uniqueStrings([process.primaryEntity, ...(process.relatedEntities ?? [])]).forEach((tableName) => {
-      runtimeEdges.push({
-        dependentName: processName,
-        dependentType: 'Process',
-        requiredName: tableName,
-        requiredType: 'Table',
-      });
-    });
-
-    const usedRefs = process.flowConnectionReferences?.length
-      ? process.flowConnectionReferences
-      : matchFlowValues(process.flowDefinition as object | undefined, connectionRefCandidates);
-    usedRefs.forEach((referenceName) => {
-      runtimeEdges.push({
-        dependentName: processName,
-        dependentType: 'Process',
-        requiredName: referenceName,
-        requiredType: 'Connection Reference',
-      });
-    });
-
-    const usedEnvVars = process.flowEnvironmentVariables?.length
-      ? process.flowEnvironmentVariables
-      : matchFlowValues(process.flowDefinition as object | undefined, envVarCandidates);
-    usedEnvVars.forEach((envVarName) => {
-      runtimeEdges.push({
-        dependentName: processName,
-        dependentType: 'Process',
-        requiredName: envVarName,
-        requiredType: 'Environment Variable',
-      });
-    });
-  });
-
-  solution.pluginAssemblies.forEach((assembly) => {
-    assembly.steps.forEach((step) => {
-      if (!step.primaryEntity) return;
-      runtimeEdges.push({
-        dependentName: `${assembly.assemblyName} :: ${step.name}`,
-        dependentType: 'Plugin Step',
-        requiredName: step.primaryEntity,
-        requiredType: 'Table',
-      });
-    });
-  });
-
-  const allDependencyEdges = [...runtimeEdges, ...(solution.dataverseInsights?.dependencies ?? [])];
-  const normalizedDependencyEdges = mergeByKey(
-    allDependencyEdges,
-    (edge) => `${edge.dependentType}|${edge.dependentName}|${edge.requiredType}|${edge.requiredName}`.toLowerCase(),
-    (first) => first,
-  );
-
-  lines.push(`- Total dependency edges analysed: **${normalizedDependencyEdges.length}**`);
-  lines.push('');
-
-  if (normalizedDependencyEdges.length === 0) {
-    lines.push('_No dependency edges were detected from the currently available metadata._');
-    lines.push('');
-    return lines.join('\n');
-  }
-
-  lines.push('| Dependent Artefact | Dependent Type | Required Artefact | Required Type |');
-  lines.push('|--------------------|----------------|-------------------|---------------|');
-  sortByLabel(
-    normalizedDependencyEdges,
-    (edge) => `${edge.dependentType}:${edge.dependentName}:${edge.requiredType}:${edge.requiredName}`,
-  ).forEach((edge) => {
-    const requiredLabel = edge.requiredType === 'Table'
-      ? entityDisplayLabel(edge.requiredName, entityMap)
-      : mdEscape(edge.requiredName);
-    lines.push(
-      `| ${mdEscape(edge.dependentName)} ` +
-      `| ${edge.dependentType} ` +
-      `| ${requiredLabel} ` +
-      `| ${edge.requiredType} |`,
-    );
-  });
-  lines.push('');
-
-  const mermaidLines: string[] = ['flowchart LR'];
-  normalizedDependencyEdges.slice(0, 120).forEach((edge, index) => {
-    const fromId = `dep_${index}_from`;
-    const toId = `dep_${index}_to`;
-    mermaidLines.push(`  ${fromId}["${mermaidLabel(`${edge.dependentType}: ${edge.dependentName}`)}"] --> ${toId}["${mermaidLabel(`${edge.requiredType}: ${edge.requiredName}`)}"]`);
-  });
-  lines.push(heading(2, 'Dependency Graph'));
-  lines.push('');
-  lines.push(mermaidBlock(mermaidLines.join('\n'), 'Standalone Dependency Graph'));
-  lines.push('');
-
-  return appendBackToTopLinks(lines.join('\n'));
 }

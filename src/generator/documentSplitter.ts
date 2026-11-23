@@ -69,12 +69,13 @@ export interface MarkdownCategoryFile {
 
 /** Logical groupings of generated H2 sections used by the "export by category" feature. */
 const CATEGORY_DEFINITIONS: Array<{ key: string; title: string; headings: string[] }> = [
+  { key: 'solution-inventory', title: 'Solution Inventory & References', headings: ['Solution Component Inventory', 'Recorded Artifact References'] },
   { key: 'tables-and-relationships', title: 'Tables & Relationships', headings: ['Entity Relationship Diagram', 'Tables & Columns', 'Global Option Sets', 'Forms & Views'] },
   { key: 'apps-and-agents', title: 'Apps & Agents', headings: ['Power Apps', 'Copilot Studio Agents', 'AI Models'] },
   { key: 'automation-and-processes', title: 'Automation & Processes', headings: ['Processes & Automation', 'Desktop Flows', 'Dataflows', 'Custom APIs', 'Offline Profiles'] },
   { key: 'plugins', title: 'Plugins & Plugin Steps', headings: ['Plugin Assemblies & Steps'] },
   { key: 'security-and-integration', title: 'Security & Integration', headings: ['Security Roles', 'Column Level Security Profiles', 'Connection References', 'Connections', 'Environment Variables', 'Email Templates', 'SharePoint Data Sources'] },
-  { key: 'reports-and-insights', title: 'Web Resources, Reports & Insights', headings: ['Web Resources', 'Reports & Dashboards', 'Dataverse Deep Insights', 'Additional Solution Components', 'Other Solution Components', 'Missing Dependencies'] },
+  { key: 'reports-and-insights', title: 'Web Resources, Reports & Insights', headings: ['Web Resources', 'Reports & Dashboards', 'Dataverse Deep Insights', 'Additional Solution Components', 'Other Solution Components', 'Import Dependencies'] },
   { key: 'environment-appendix', title: 'Environment Appendix', headings: [ENVIRONMENT_APPENDIX_HEADING] },
 ];
 

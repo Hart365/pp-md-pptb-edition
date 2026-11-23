@@ -16,6 +16,7 @@ describe('solution-specific import dependencies', () => {
     Object.defineProperty(globalThis, 'window', {
       value: { dataverseAPI: {
         queryData, getEntityMetadata,
+        fetchXmlQuery: vi.fn(async () => ({ value: [] })),
         getEntityRelatedMetadata: vi.fn(async () => ({ value: [{ MetadataId: 'column-id', LogicalName: 'new_customer' }] })),
       } }, configurable: true,
     });
@@ -29,6 +30,7 @@ describe('solution-specific import dependencies', () => {
     expect(first).toEqual([{
       dependentName: 'new_case.new_customer', dependentType: 'Column', dependentId: 'column-id',
       requiredName: 'account', requiredType: 'Table', requiredId: 'first-required',
+      requiredComponentType: 1, environmentSolutions: { status: 'complete', solutions: [] },
       tableLogicalNames: ['new_case'], solutionUniqueName: 'first',
     }]);
     expect(second[0]).toMatchObject({ solutionUniqueName: 'second', requiredName: 'contact' });
@@ -43,6 +45,7 @@ describe('solution-specific import dependencies', () => {
     Object.defineProperty(globalThis, 'window', {
       value: { dataverseAPI: {
         queryData, getEntityMetadata: vi.fn(async () => { throw new Error('Permission denied'); }),
+        fetchXmlQuery: vi.fn(async () => ({ value: [] })),
       } }, configurable: true,
     });
     const warnings: string[] = [];
@@ -75,7 +78,11 @@ describe('solution-specific import dependencies', () => {
           : xml.includes('<entity name="solutioncomponent">')
             && xml.includes('<attribute name="componenttype" />')
             && !xml.includes('operator="in"')
-            ? [{ componenttype: 999, objectid: 'unknown-object' }]
+            ? [
+              { componenttype: 999, objectid: 'unknown-object' },
+              { componenttype: 1, objectid: 'shell-table', rootcomponentbehavior: 2 },
+              { componenttype: 60, objectid: 'form-object' },
+            ]
             : [] })),
         getEntityMetadata: vi.fn(),
         queryData: vi.fn(async (query: string) => {
@@ -90,6 +97,9 @@ describe('solution-specific import dependencies', () => {
     expect(result.missingDependenciesError).toContain('Access denied');
     expect(result.warnings).toContain(result.missingDependenciesError);
     expect(result.unmappedComponents).toEqual([expect.objectContaining({ componentType: 999, objectId: 'unknown-object', componentTypeName: 'Component 999' })]);
+    expect(result.ownedComponentIds).toContain('unknown-object');
+    expect(result.ownedComponentIds).toContain('form-object');
+    expect(result.componentInventory).toContainEqual({ componentType: 1, objectId: 'shell-table', rootComponentBehavior: 2 });
     expect(result.warnings.some((warning) => warning.includes('type 999'))).toBe(true);
   });
 });

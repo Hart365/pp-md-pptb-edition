@@ -851,6 +851,28 @@
   color: var(--color-text-primary);
 }
 
+.processingStatus {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--color-text-primary);
+}
+
+.processingStatus > span {
+  flex-shrink: 0;
+}
+
+.processingStatus > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.processingExplanation {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+}
+
 .progressList {
   display: flex;
   flex-direction: column;
