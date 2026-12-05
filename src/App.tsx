@@ -1,6 +1,6 @@
 /**
  * @file App.tsx
- * @description Root application component for PP-MD - PPTB Edition.
+ * @description Root application component for PP-MD.
  *
  * Application flow:
  *  1. User lands on the drop zone (welcome screen).
@@ -26,7 +26,6 @@ import { DropZone }          from './components/ui/DropZone';
 import { DataverseSolutionBrowser } from './components/ui/DataverseSolutionBrowser';
 import { ProgressBar }       from './components/ui/ProgressBar';
 import { MarkdownViewer }    from './components/ui/MarkdownViewer';
-import { UpdateChecker }     from './components/ui/UpdateChecker';
 import { SolutionSidebar }   from './components/SolutionSidebar';
 import {
   generateDependencyReportMarkdown,
@@ -1484,7 +1483,7 @@ export default function App() {
             <div className={styles.brand}>
               <img src={appIcon} className={styles.brandIcon} alt="" aria-hidden="true" />
               <div className={styles.brandCopy}>
-                <h1 className={styles.brandName}>PP-MD - PPTB Edition <span className={styles.brandVersion}>v{displayVersion}</span></h1>
+                <h1 className={styles.brandName}>PP-MD <span className={styles.brandVersion}>v{displayVersion}</span></h1>
                 <span className={styles.brandTagline}>Power Platform Documentation Generator</span>
               </div>
             </div>
@@ -1699,7 +1698,7 @@ export default function App() {
 
                   <section className={styles.modeBranding} aria-label="Product details and links">
                     <img src={appIcon} className={styles.modeBrandIcon} alt="PP-MD logo" />
-                    <p className={styles.modeBrandTitle}>Power Platform Markdown Document Generator</p>
+                    <p className={styles.modeBrandTitle}>PP-MD</p>
                     <p className={styles.modeBrandByline}>by Mike Hartley / Hart of the Midlands</p>
                     <div className={styles.modeBrandLinks}>
                       <a
@@ -1722,7 +1721,6 @@ export default function App() {
                         <img src={githubMark} className={styles.linkIcon} alt="" aria-hidden="true" />
                         <span>GitHub</span>
                       </a>
-                      <UpdateChecker />
                     </div>
                   </section>
                 </>
@@ -1735,8 +1733,8 @@ export default function App() {
                   </h2>
                   <p className={styles.welcomeSubtitle}>
                     {launchMode === 'local'
-                      ? 'Drop one or more Power Platform solution ZIP archives below. PP-MD - PPTB Edition will parse every component and produce comprehensive Markdown documentation — including architecture and ERD Mermaid diagrams.'
-                      : 'Choose a solution from the active environment. PP-MD - PPTB Edition reads metadata through Power Platform ToolBox and generates Markdown documentation without exporting or uploading the solution.'}
+                      ? 'Drop one or more Power Platform solution ZIP archives below. PP-MD will parse every component and produce comprehensive Markdown documentation — including architecture and ERD Mermaid diagrams.'
+                      : 'Choose a solution from the active environment. PP-MD reads metadata through Power Platform ToolBox and generates Markdown documentation without exporting or uploading the solution.'}
                   </p>
 
                   <section className={styles.contextPanel} aria-labelledby="context-heading">
@@ -2321,7 +2319,7 @@ export default function App() {
       {/* ── Footer ────────────────────────────────────────────────────── */}
       <footer className={styles.footer} role="contentinfo">
         <div className={styles.footerLeft}>
-          <span>PP-MD - PPTB Edition: Power Platform Documentation Generator.</span>
+          <span>PP-MD: Power Platform Documentation Generator.</span>
           <span className={styles.footerVersion}>Version {displayVersion}</span>
           <a
             href={GITHUB_REPO_URL}
@@ -2338,7 +2336,7 @@ export default function App() {
         <div className={styles.footerRight}>
           <span>
             {launchMode === 'dataverse'
-              ? 'PP-MD - PPTB Edition reads solution metadata from the active Dataverse environment through Power Platform ToolBox. No information is uploaded to the environment and only solution data is retrieved in read-only mode.'
+              ? 'PP-MD reads solution metadata from the active Dataverse environment through Power Platform ToolBox. No information is uploaded to the environment and only solution data is retrieved in read-only mode.'
               : 'All documentation generation and analysis happens on your machine. No solution data is uploaded, stored or shared outside your PC.'}
           </span>
         </div>

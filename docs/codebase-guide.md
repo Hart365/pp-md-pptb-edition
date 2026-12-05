@@ -1,8 +1,8 @@
-# PP-MD PPTB Edition Codebase Guide
+# PP-MD Codebase Guide
 
 ## Purpose
 
-PP-MD PPTB Edition is a React and TypeScript application that generates Power Platform solution documentation from either exported Solution ZIP files or a read-only Dataverse connection supplied by Power Platform ToolBox (PPTB).
+PP-MD is a React and TypeScript application that generates Power Platform solution documentation from either exported Solution ZIP files or a read-only Dataverse connection supplied by Power Platform ToolBox (PPTB).
 
 The application has four deliberate boundaries:
 
@@ -69,7 +69,7 @@ flowchart LR
 - `src/components/ui/DataverseSolutionBrowser.tsx` searches, filters, sorts, selects, and refreshes connected solutions.
 - `src/components/ui/MarkdownViewer.tsx` renders sanitised Markdown, Mermaid diagrams, raw Markdown, search highlights, copy, internal navigation, and per-document exports.
 - `src/components/ui/MermaidDiagram.tsx` renders diagrams with textual captions and fallback content.
-- `src/components/ui/ProgressBar.tsx`, `UpdateChecker.tsx`, and `ThemeToggle.tsx` provide status, update, and theme interactions.
+- `src/components/ui/ProgressBar.tsx` and `ThemeToggle.tsx` provide status and theme interactions.
 
 ### Background processing
 
@@ -83,7 +83,6 @@ flowchart LR
 
 - `src/hooks/useToolboxAPI.ts` manages host detection, active connection initialisation, and connection state.
 - `src/context/ThemeContext.tsx` manages light/dark theme state.
-- `src/hooks/useUpdateCheck.ts` checks the current package version against GitHub releases when the user requests an update check.
 - `scripts/check-contrast.mjs` verifies theme-token contrast.
 - `scripts/validate-offline.cjs` checks package URLs and offline package constraints.
 - `scripts/normalize-dist-assets.mjs` normalises built assets for PPTB packaging.

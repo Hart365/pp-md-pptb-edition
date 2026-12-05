@@ -5,7 +5,7 @@
     <!--
       Content Security Policy:
       - default-src 'self': only allow resources from the same origin
-      - connect-src 'self' https://api.github.com: allow update-check API calls
+      - connect-src 'self': only same-origin API requests are allowed
       - script-src 'self' 'unsafe-eval': unsafe-eval needed for mermaid diagram rendering
       - style-src 'self' 'unsafe-inline': inline styles needed for mermaid and react
       - img-src 'self' data: blob:: allow data URIs and blob URLs for chart exports
@@ -13,7 +13,7 @@
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; connect-src 'self' https://api.github.com; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:;"
+      content="default-src 'self'; connect-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:;"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -22,7 +22,7 @@
       Updated dynamically by ThemeContext in JS.
     -->
     <meta name="theme-color" content="#1e1e2e" />
-    <title>PP-MD - PPTB Edition — Power Platform Documentation Generator</title>
+    <title>PP-MD | Power Platform Documentation Generator</title>
     <meta
       name="description"
       content="Generate comprehensive Markdown documentation from Power Platform solution ZIP files, including Mermaid diagrams for ERD, architecture, and process flows."
@@ -36,7 +36,7 @@
     -->
     <noscript>
       <p style="padding:2rem;font-family:sans-serif">
-        PP-MD - PPTB Edition requires JavaScript. Please enable JavaScript to use this application.
+        PP-MD requires JavaScript. Please enable JavaScript to use this application.
       </p>
     </noscript>
     <div id="root"></div>

@@ -1,7 +1,7 @@
 {
   "name": "@hart365/pp-md-pptb-edition",
-  "version": "1.2.3",
-  "displayName": "PP-MD Power Platform Markdown Document Generator",
+  "version": "1.2.4",
+  "displayName": "PP-MD",
   "description": "Generate Power Platform documentation from either Solution ZIP files or direct Dataverse connection",
   "author": "Mike Hartley",
   "contributors": [
@@ -18,19 +18,12 @@
     "readmeUrl": "https://raw.githubusercontent.com/Hart365/pp-md-pptb-edition/refs/heads/main/README.md",
     "website": "https://github.com/Hart365/pp-md-pptb-edition"
   },
-  "cspExceptions": {
-    "connect-src": [
-      {
-        "domain": "api.github.com",
-        "exceptionReason": "Optionally checks GitHub Releases when the user requests an update check.",
-        "optional": true
-      }
-    ]
-  },
   "features": {
-    "multiConnection": "none",
-    "connectionRequirement": "optional",
-    "minAPI": "1.2.2"
+    "connections": {
+      "min": 0,
+      "max": 1
+    },
+    "minAPI": "1.2.8"
   },
   "files": [
     "dist",
@@ -49,7 +42,7 @@
     "build": "tsc && vite build && node scripts/normalize-dist-assets.mjs",
     "build:with-maps": "tsc && vite build --mode debug && node scripts/normalize-dist-assets.mjs",
     "preview": "vite preview",
-    "validate": "node node_modules/@pptb/validate/dist/cli.js",
+    "validate": "pptb-validate",
     "validate:offline": "node scripts/validate-offline.cjs",
     "validate:dist": "node scripts/validate-dist.cjs",
     "validate:publish": "npm run validate:offline && npm run build && npm run validate:dist && npm pack --dry-run",
@@ -64,7 +57,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@pptb/types": "^1.2.5",
-    "@pptb/validate": "1.0.2",
+    "@pptb/validate": "1.0.6",
     "@types/mdast": "^4.0.4",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",

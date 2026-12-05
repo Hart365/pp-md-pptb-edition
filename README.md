@@ -1,6 +1,6 @@
-# PP-MD Power Platform Markdown Document Generator
+# PP-MD
 
- ![The PP-MD PPTB Edition welcome page showing the buttons to do either Local or Dataverse Connected document generation](docs/PP-MD-PPTB-Edition-HomePage.png)
+ ![The PP-MD welcome page showing the buttons to do either Local or Dataverse Connected document generation](docs/PP-MD-PPTB-Edition-HomePage.png)
 
 PP-MD generates structured Markdown documentation for Microsoft Power Platform solutions in two modes:
 
@@ -75,16 +75,18 @@ This README is aligned to metadata in package.json used by Power Platform ToolBo
 | Manifest Field | Value |
 | --- | --- |
 | name | @hart365/pp-md-pptb-edition |
-| displayName | PP-MD Power Platform Markdown Document Generator |
-| version | 1.2.3 |
+| displayName | PP-MD |
+| version | 1.2.4 |
 | description | Generate Power Platform documentation from either Solution ZIP files or direct Dataverse connection |
 | icon | icons/pp-md.svg |
 | configurations.repository | https://github.com/Hart365/pp-md-pptb-edition |
 | configurations.readmeUrl | https://raw.githubusercontent.com/Hart365/pp-md-pptb-edition/refs/heads/main/README.md |
 | configurations.website | https://github.com/Hart365/pp-md-pptb-edition |
-| features.connectionRequirement | optional |
-| features.minAPI | 1.2.2 |
+| features.connections | `{ "min": 0, "max": 1 }` (optional Dataverse connection) |
+| features.minAPI | 1.2.8 |
 | `license` | MIT |
+
+The Power Platform API is used only when exposed by the host and enabled on the connection. When unavailable, the Environment Appendix reports that limitation and continues with Dataverse data.
 
 ## User Guide
 
@@ -266,7 +268,7 @@ Commands:
 
 All libraries are bundled into `dist` at build time, so the published package declares no runtime `dependencies`; installing it from npm does not download any additional packages.
 
-The package intentionally declares `api.github.com` as an optional CSP connection used only for update checks. Core documentation generation remains available when that endpoint is unavailable.
+PP-MD does not make GitHub release-check requests. The published package needs no external GitHub connection for documentation generation.
 
 ## Security And Privacy
 

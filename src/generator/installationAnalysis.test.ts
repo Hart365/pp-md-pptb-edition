@@ -117,7 +117,10 @@ describe('shared installation analysis', () => {
     const split = splitDiagramsDocument(guide, 'Installation Diagrams');
     expect(split.mainMarkdown).toContain('## Circular Dependencies');
     expect(split.mainMarkdown).toContain('Waits for blocked prerequisite');
+    expect(split.mainMarkdown).not.toContain('## Installation Dependency Diagrams');
+    expect(split.mainMarkdown).not.toContain('These diagrams summarise the selected solutions');
     expect(split.mainMarkdown).not.toContain('```mermaid');
+    expect(split.diagramsMarkdown).toContain('## Installation Dependency Diagrams');
     expect(split.diagramsMarkdown).toContain('accTitle: Cycle 1 and downstream impact');
   });
 

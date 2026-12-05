@@ -2,7 +2,14 @@
 
 This file records release highlights. For complete details, use the repository history and release information.
 
-## 1.2.3 - Unreleased
+## 1.2.4 - 2026-12-05
+
+- Replace deprecated Power Platform ToolBox connection fields and retain compatibility with ToolBox 1.2.8.
+- Set the ToolBox display name to PP-MD while preserving the existing GitHub repository and npm package identifiers.
+- Remove the in-tool update check and its GitHub API connection requirement.
+- Omit diagram-only sections from the main document when diagrams are placed in a companion document.
+
+## 1.2.3 - 2026-11-23
 
 - Show a visible processing indicator and real generation/calculation stages after solution collection reaches 100%, with announced status updates.
 - Remove redundant Managed/Unmanaged suffixes where export tables already contain a dedicated type column. Refine the installation dashboard with linked next actions, initial import steps, prerequisite impact, appropriate bar/column charts and explicit series, category and axis labels.

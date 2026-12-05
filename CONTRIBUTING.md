@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping improve PP-MD - PPTB Edition.
+Thanks for helping improve PP-MD.
 
 You don't need to know the whole codebase to make a useful contribution. A clear bug report, an Accessibility barrier you've experienced, or a better explanation in the docs all help. Please read the [Code of Conduct](CODE_OF_CONDUCT.md); there's room here for different experiences and levels of knowledge.
 

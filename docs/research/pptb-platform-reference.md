@@ -6,10 +6,10 @@ This reference separates repository-verified behaviour from host behaviour that 
 
 ### Runtime and manifest
 
-- `package.json` declares the PPTB package entry point as `index.html`, an optional connection requirement, and a minimum API version of `1.2.2`.
+- `package.json` declares the PPTB package entry point as `index.html`, allows zero or one Dataverse connection, and requires ToolBox API version `1.2.8` or later. This retains compatibility with the current 1.2.8 release; the `connections` declaration requires 1.2.7 or later.
 - `src/api/toolboxAPI.ts` detects the PPTB runtime and wraps injected `toolboxAPI` and `dataverseAPI` services.
 - The application is built by Vite for the PPTB web-tool package. The current project does not ship an Electron main process.
-- The manifest's `multiConnection` setting is `none`; the current tool is not configured for selecting primary and secondary connections.
+- The manifest allows zero or one Dataverse connection. The app can therefore run its local ZIP workflow without a connection and use its connected workflow when a connection is selected.
 
 See [`package.json`](../../package.json), [`src/api/toolboxAPI.ts`](../../src/api/toolboxAPI.ts), and the [high-level design](../high-level-design.md).
 
@@ -38,7 +38,7 @@ Host API availability, save-dialog behaviour, and large-file handling must be va
 - The tool does not handle Dataverse authentication tokens directly.
 - Local ZIP parsing and document generation run in the client application. Dataverse Connected mode necessarily sends read requests through the active host connection.
 - The collector does not retrieve, retain, or render live environment-variable values. A server-side non-null filter establishes current-value presence; lookup IDs are normalised across Web API and SDK response formats. Failed checks are reported as unknown. Secure plug-in configuration is excluded from documentation.
-- The package manifest and `index.html` contain network/CSP configuration for the optional GitHub release update check. Core generation does not depend on GitHub availability.
+- The package manifest and `index.html` do not request an external GitHub connection. The tool does not perform GitHub release update checks.
 
 These are implementation statements, not a certification of the host's isolation, permission enforcement, or the security of every exported document.
 
@@ -60,6 +60,6 @@ npm.cmd test
 - Verify active-connection behaviour, permissions, settings persistence, theme synchronisation, and exports in the PPTB version used for release.
 - Verify host-side screen-reader behaviour, forced-colours mode, zoom/reflow, and keyboard interactions; these are not covered by the repository's test runner.
 - A blank tool icon has been reported for some PPTB installations. Its cause and applicability to a given host build are not confirmed by this repository; check the current host and avoid assuming a tool-side workaround.
-- The `powerplatformAPI` environment-management service is used only by the Environment Appendix collector and only when `connection.enabledForPowerPlatformAPI` is true. Without it, the appendix records a note and uses Dataverse data only. Response shapes should be confirmed against the target PPTB version.
+- The `powerplatformAPI` environment-management service is used only by the Environment Appendix collector and only when `connection.enabledForPowerPlatformAPI` is true and the host exposes the API. The manifest omits `features.apis`, which requires ToolBox API 1.2.9; if the API is unavailable, the appendix records a note and uses Dataverse data only. Response shapes should be confirmed against the target PPTB version.
 
 Where host behaviour differs by version or tenant, report it as a host-validation result or known limitation with the tested version; do not infer general platform support from one environment.
