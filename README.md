@@ -1,6 +1,6 @@
 # PP-MD Power Platform Markdown Document Generator
 
-<img src="docs/PP-MD-PPTB-Edition-HomePage.png" alt="The PP-MD PPTB Edition welcome page showing the buttons to do either Local or Dataverse Connected document generation" width="400" height="300">
+ ![The PP-MD PPTB Edition welcome page showing the buttons to do either Local or Dataverse Connected document generation](docs/PP-MD-PPTB-Edition-HomePage.png)
 
 PP-MD generates structured Markdown documentation for Microsoft Power Platform solutions in two modes:
 
