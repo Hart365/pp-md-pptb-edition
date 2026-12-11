@@ -79,6 +79,11 @@ const CATEGORY_DEFINITIONS: Array<{ key: string; title: string; headings: string
   { key: 'environment-appendix', title: 'Environment Appendix', headings: [ENVIRONMENT_APPENDIX_HEADING] },
 ];
 
+const DIAGRAM_ONLY_SECTION_TITLES = new Set([
+  'Entity Relationship Diagram',
+  'Installation Dependency Diagrams',
+]);
+
 /**
  * Splits a fully generated Markdown document into a set of self-contained,
  * logically-grouped files (e.g. Tables & Relationships, Apps, Automation &
@@ -152,7 +157,11 @@ export function splitDiagramsDocument(markdown: string, title = 'Diagrams'): { m
     .replace(/^#{2,6} .+$/gm, '')
     .replace(/\[Back to Top\]\(#table-of-contents\)/g, '')
     .trim().length > 0;
-  const diagramTitles = new Set(sections.filter((section) => !hasText(section))
+  const diagramTitles = new Set(sections.filter((section) => {
+    const sectionTitle = section.match(/^## (.+)$/m)?.[1]?.trim() ?? '';
+    return section.includes('```mermaid')
+      && (DIAGRAM_ONLY_SECTION_TITLES.has(sectionTitle) || !hasText(section));
+  })
     .map((section) => section.match(/^## (.+)$/m)?.[1])
     .filter((title): title is string => Boolean(title)));
   const mainPreamble = preamble

@@ -1,4 +1,4 @@
-# PP-MD - PPTB Edition File Catalogue
+# PP-MD File Catalogue
 
 ## Purpose and Scope
 
@@ -103,14 +103,13 @@ The current manifest uses `index.html` as the entry point and packages `dist`, `
 | `src/components/ui/MermaidDiagram.tsx` | Diagram rendering and accessible source/failure fallback. |
 | `src/components/ui/ProgressBar.tsx`, `.module.css` | Processing progress presentation. |
 | `src/components/ui/ThemeToggle.tsx`, `.module.css` | Browser-development theme toggle. |
-| `src/components/ui/UpdateChecker.tsx`, `.module.css` | Optional GitHub release update check. |
 | `src/App.module.css`, `src/assets/global.css` | Application layout and shared styles/theme tokens. |
 | `src/assets/app-icon.svg`, `github-mark.svg`, `pp-md-icon.svg`, `hero.png`, `typescript.svg`, `vite.svg` | Application, service, and starter-template visual assets. |
 | `src/vite-env.d.ts` | Vite and asset-import type declarations. |
 
 ### Tests
 
-Focused unit tests are colocated with tested modules. Coverage includes the parser, connected collectors, worker processing, dependency and installation analysis, diagrams, PDF and Excel packaging, viewer helpers, host API adapters, and update-check behaviour.
+Focused unit tests are colocated with tested modules. Coverage includes the parser, connected collectors, worker processing, dependency and installation analysis, diagrams, PDF and Excel packaging, viewer helpers, and host API adapters.
 
 ## Build and Validation Scripts
 

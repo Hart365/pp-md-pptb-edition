@@ -114,7 +114,10 @@ describe('modern artifact Markdown output', () => {
         const markdown = generateMarkdown(documented, { includeDiagrams: true });
         const split = splitDiagramsDocument(markdown, 'Diagrams');
         expect(split.mainMarkdown).toContain('| Process | Flow | Connection reference | new_connection |');
+        expect(split.mainMarkdown).not.toContain('## Entity Relationship Diagram');
+        expect(split.mainMarkdown).not.toContain('ERDs use Mermaid');
         expect(split.mainMarkdown).not.toContain('```mermaid');
+        expect(split.diagramsMarkdown).toContain('## Entity Relationship Diagram');
         expect(split.diagramsMarkdown).toContain('accTitle: Recorded artifact references');
         const inventory = splitMarkdownByCategory(split.mainMarkdown).find((file) => file.key === 'solution-inventory');
         expect(inventory?.markdown).toContain('## Solution Component Inventory');

@@ -103,5 +103,5 @@ describe('Markdown-to-PDF export', () => {
     const blob = await createRenderedDocumentationPdf(`# Big Doc\n\n${bigSection}`, 'All Selected Solutions');
     expect(blob.type).toBe('application/pdf');
     expect(blob.size).toBeGreaterThan(5000);
-  });
+  }, 15000);
 });

@@ -1,8 +1,8 @@
-# PP-MD - PPTB Edition High-Level Design
+# PP-MD High-Level Design
 
 ## Overview
 
-PP-MD - PPTB Edition is a client-side React and TypeScript tool for generating documentation about Microsoft Power Platform solutions. It supports two input modes:
+PP-MD is a client-side React and TypeScript tool for generating documentation about Microsoft Power Platform solutions. It supports two input modes:
 
 - **Local Solutions:** the user selects exported solution ZIP files, which the tool parses in its runtime.
 - **Dataverse Connected:** the tool reads selected solution metadata through the active Power Platform ToolBox (PPTB) connection.
@@ -85,7 +85,7 @@ Connected collection uses the selected-solution component inventory by default. 
 - Dataverse Connected mode makes read-only requests through the active PPTB connection; it is not offline processing.
 - The tool does not intentionally query or render credentials, secure plug-in configuration, or live environment-variable values. Current-value reporting checks for non-null records without selecting their values and reports unknown when access or lookup resolution fails.
 - Markdown and HTML rendering use sanitisation; output files are generated in the client runtime and saved by the host or browser.
-- The page declares a Content Security Policy in `index.html`; the manifest separately declares the optional GitHub connection used by the update check.
+- The page declares a Content Security Policy in `index.html` that permits same-origin connections only; the tool does not request an external GitHub connection for update checks.
 
 These statements describe repository behaviour and do not imply that every host environment, connection permission, or export path has been independently security-tested.
 
