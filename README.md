@@ -75,8 +75,8 @@ This README is aligned to metadata in package.json used by Power Platform ToolBo
 | Manifest Field | Value |
 | --- | --- |
 | name | @hart365/pp-md-pptb-edition |
-| displayName | PP-MD |
-| version | 1.2.4 |
+| displayName | PP-MD Solution Documentation Generator |
+| version | 1.2.5 |
 | description | Generate Power Platform documentation from either Solution ZIP files or direct Dataverse connection |
 | icon | icons/pp-md.svg |
 | configurations.repository | https://github.com/Hart365/pp-md-pptb-edition |

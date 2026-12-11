@@ -2,6 +2,11 @@
 
 This file records release highlights. For complete details, use the repository history and release information.
 
+## 1.2.5 - Unreleased
+
+- Update vulnerable dependencies, including DOMPurify and the validator's tar dependency.
+- Set the marketplace display name to PP-MD Solution Documentation Generator.
+
 ## 1.2.4 - 2026-12-05
 
 - Replace deprecated Power Platform ToolBox connection fields and retain compatibility with ToolBox 1.2.8.
