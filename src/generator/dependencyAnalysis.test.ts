@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AttributeType, WebResourceType, type MissingDependency, type ParsedSolution } from '../types/solution';
 import { analyzeDependencies, describeDependencyLocations, describeRequired, requiredComponentIdentity } from './dependencyAnalysis';
-import { generateInstallationMarkdown } from './localDocumentation';
+import { generateDependencyReportMarkdown, generateInstallationMarkdown } from './localDocumentation';
 
 function solution(uniqueName: string, version = '1.0.0'): ParsedSolution {
   return {
@@ -25,6 +25,29 @@ function dependency(overrides: Partial<MissingDependency>): MissingDependency {
 }
 
 describe('dependency classification', () => {
+  it('lists missing component types and unverified source solutions in both reports', () => {
+    const consumer = solution('consumer');
+    consumer.missingDependencies = [
+      dependency({
+        requiredName: 'Contact | Main', requiredType: 'Form', requiredParent: 'new_case',
+        requiredSolution: 'Active',
+        environmentSolutions: { status: 'partial', solutions: [
+          { solutionId: 'provider', uniqueName: 'provider', displayName: 'Provider' },
+          { solutionId: 'shell', uniqueName: 'shell', tableShellOnly: true },
+          { solutionId: 'active', uniqueName: 'Active' },
+        ] },
+      }),
+      dependency({ requiredName: 'Custom View', requiredType: 'View', requiredParent: 'new_case' }),
+      dependency({ requiredName: 'account', requiredType: 'Table' }),
+    ];
+    for (const report of [generateInstallationMarkdown([consumer]), generateDependencyReportMarkdown(consumer)]) {
+      expect(report).toContain('| Solution | Missing Dependency | Dependency Type | Dependency Solution |');
+      expect(report).toContain('| consumer | new_case.Contact \\| Main | Form | Declared owner: Active (source layer, not an installation package); Source candidates: Provider (provider) (search incomplete) |');
+      expect(report).toContain('| consumer | new_case.Custom View | View | Source search: Not searched |');
+      expect(report).not.toContain('| consumer | account | Table |');
+    }
+  });
+
   it('deduplicates the same solution identity and resolves component IDs from selected ZIPs', () => {
     const consumer = solution('consumer');
     consumer.missingDependencies = [dependency({ requiredId: '{component-id}' })];

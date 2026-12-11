@@ -5,6 +5,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { AttributeType } from '../types/solution';
 import { analyzeInstallation, renderInstallationMarkdown } from '../generator/localDocumentation';
 import { buildTableMetadataBlocks, createInstallationGuideWorkbook, createSolutionWorkbook, NOT_AVAILABLE_PREFIX } from './excelExporter';
+import { packageExcelWorkbook } from './excelPackage';
 import type { ParsedSolution } from '../types/solution';
 
 const solution: ParsedSolution = {
@@ -17,6 +18,34 @@ const solution: ParsedSolution = {
 };
 
 describe('Excel solution export', () => {
+  it('rejects malformed or nested font children instead of removing fragments to validate them', async () => {
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Example']]), 'Sheet');
+    const data: ArrayBuffer = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' });
+    const zip = await JSZip.loadAsync(data);
+    const styles = await zip.file('xl/styles.xml')!.async('string');
+    zip.file('xl/styles.xml', styles.replace(/<font>[\s\S]*?<\/font>/, '<font><name<bad/></font>'));
+    await expect(packageExcelWorkbook(workbook, await zip.generateAsync({ type: 'arraybuffer' })))
+      .rejects.toThrow('unsupported font definition');
+  });
+
+  it('exports the missing-component action table with type and source candidate', async () => {
+    const consumer: ParsedSolution = {
+      ...solution, missingDependencies: [{
+        dependentName: 'App', dependentType: 'App', requiredName: 'Main form', requiredType: 'Form',
+        requiredParent: 'sample_case', tableLogicalNames: [],
+        environmentSolutions: { status: 'complete', solutions: [{ solutionId: '1', uniqueName: 'provider' }] },
+      }],
+    };
+    const plan = analyzeInstallation([consumer]);
+    const workbook = await readWorkbook(createInstallationGuideWorkbook(renderInstallationMarkdown(plan), plan));
+    const sheets = workbook.SheetNames.map((name) =>
+      XLSX.utils.sheet_to_json<string[]>(workbook.Sheets[name], { header: 1 }));
+    expect(sheets.some((rows) => rows.some((row) =>
+      row[0] === 'sample' && row[1] === 'sample_case.Main form' && row[2] === 'Form'
+      && row[3] === 'Source candidates: provider'))).toBe(true);
+  });
+
   it('creates a non-empty styled workbook blob with an integration sheet', async () => {
     const workbook = await createSolutionWorkbook(solution);
     expect(workbook.type).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -247,7 +276,8 @@ describe('Excel solution export', () => {
     ).Relationships.Relationship;
     return Promise.all(parts.map(async (part) => {
       const target = relationships.find((entry) => entry['@_Id'] === part['@_r:id'])!['@_Target'];
-      return parser.parse(await zip.file(`xl/${target.replace('../', '')}`)!.async('string')).table;
+      expect(target).toMatch(/^\.\.\/tables\/table\d+\.xml$/);
+      return parser.parse(await zip.file(`xl/${target.slice(3)}`)!.async('string')).table;
     }));
   }
 

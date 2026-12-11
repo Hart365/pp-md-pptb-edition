@@ -7,6 +7,36 @@ PP-MD generates structured Markdown documentation for Microsoft Power Platform s
 - Local Solutions mode (upload one or more solution ZIP files)
 - Dataverse Connected mode (read solution metadata directly from the active Power Platform ToolBox environment)
 
+Natively designed for Markdown output documenting and creating diagrams for all Power Platform and Dataverse solutions. Documents include tables & columns, ERDs, Process diagrams, Security models, Dependencies and Circular Dependencies, Guidance on solution import order, Apps, Plugins and Plugin Steps, and more!
+
+Designed with Accessibility in mind and targeting WCAG 2.2 AA as far as possible (excluding PPTB host app - which I know the creators test for accessibility as well!)
+
+## How it differs from other tools in the Power Platform Toolbox marketplace
+
+- Operates on both Local Zip files and Dataverse Connected solutions
+- Process Multiple solutions simultaneously and map them individually and/or as one single combined view
+- Export documentation to multiple formats for use in GitHub, ADO, Jira or as a basis for project design documentation
+- Calculates dependencies including circular references
+- Identifies missing items and lists where they can be located (Dataverse Connected mode only)
+- Produces Mermaid diagrams for ERDs, Processes, Relationships, Dependencies etc.
+- Apply consistent Document Headers to documentation including Project, Contract, Sprint ID, Date, Client etc. Save configurations for reuse.
+- Finetune documented items such as table metadata with filtering, item selection, and more.
+
+## Headline Features
+
+- Create detailed documentation for Power Platform Solutions with a few clicks.
+- Documentation natively designed in Markdown for easy use within Github, ADO, Jira etc.
+- Automated diagram creation in Mermaid format - ERDs, Process Maps, and more.
+- Export one or all documents as Markdown, Word, Excel, PDF.
+- Create separate diagram documentation or include within the main documents.
+- Documentation includes all core Dataverse and Power Platform components and capabilities.
+- Map out security roles and permissions in a familiar visible view.
+- Evaluates and documents Dependency requirements, Circular dependencies, and proposes solution installation order based on analysis.
+- Documents individual solutions and/or all solutions together in one consolidated document.
+- Excel documents feature detailed worksheets, tables, and hyperlinks.
+- Markdown Document viewer built-in to the tool!
+- Many more features and capabilities
+
 ## Tool Features And Capabilities
 
 ### Input and solution scope
@@ -75,7 +105,7 @@ This README is aligned to metadata in package.json used by Power Platform ToolBo
 | Manifest Field | Value |
 | --- | --- |
 | name | @hart365/pp-md-pptb-edition |
-| displayName | PP-MD Power Platform Markdown Document Generator |
+| displayName | PP-MD Solution Documentation Generator |
 | version | 1.2.3 |
 | description | Generate Power Platform documentation from either Solution ZIP files or direct Dataverse connection |
 | icon | icons/pp-md.svg |
@@ -151,6 +181,7 @@ Enable **Generate Missing Dependencies** under **Documentation Options** to add 
 
 Each declared prerequisite is classified as **Included in this solution**, **Provided by selected solution**, **Standard platform component**, **Target environment prerequisite**, or **Missing**. Matching uses component IDs and typed component identities; standard Dataverse and Microsoft-owned components are distinguished from custom dependencies. The report identifies the dependent item, required component and type, owner/provider, classification, and action or evidence.
 
+- Both the dependency report and installation guide list missing components in a **Solution / Missing Dependency / Dependency Type / Dependency Solution** table. Use it to identify components to add to a solution or prerequisite solutions to install. Declared owners and source-environment candidates are leads to verify, not proof that an exported package contains the component or that it exists in the target; offline or incomplete searches are labelled accordingly.
 - Runtime references, environment-wide columns and relationships, peer gap-fill metadata, and dependencies declared by other solutions are not used to infer import prerequisites.
 - Successful empty results are stated explicitly. Uncollected or incomplete results are marked as unavailable; raw collection errors remain in **Diagnostics**.
 - Excel exports add an **Import Dependencies** table with classification and detail columns below the columns on each individual table worksheet. Only dependencies associated with that table appear on that worksheet; the document report covers all declared prerequisites.

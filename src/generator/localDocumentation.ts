@@ -2,7 +2,10 @@ import type { ParsedSolution } from '../types/solution';
 import { missingDependenciesNotice, MISSING_DEPENDENCIES_NOTE } from './missingDependencies';
 import { heading, headingAnchor, mdEscape } from './markdownFormatting';
 import { appendBackToTopLinks } from './documentSplitter';
-import { analyzeDependencies, dependencyKey, describeRequired, type DependencyResolution, type DependencyStatus } from './dependencyAnalysis';
+import {
+  analyzeDependencies, dependencyKey, describeDependencyLocations, describeEnvironmentSolution, describeRequired,
+  environmentProviders, isSourceContainer, solutionNameOf, type DependencyResolution, type DependencyStatus,
+} from './dependencyAnalysis';
 import { analyzeInstallation, type InstallationAnalysis } from './installationAnalysis';
 import { installationDiagramSection } from './installationDiagrams';
 
@@ -12,6 +15,22 @@ const table = (headers: string[], rows: string[][]) => [
   `| ${headers.join(' | ')} |`, `| ${headers.map(() => '---').join(' | ')} |`,
   ...[...new Set(rows.map((row) => `| ${row.map(mdEscape).join(' | ')} |`))],
 ];
+
+const missingComponentHeaders = ['Solution', 'Missing Dependency', 'Dependency Type', 'Dependency Solution'];
+
+function missingComponentRows(resolutions: DependencyResolution[]): string[][] {
+  return resolutions.filter((resolution) => resolution.status === 'missing').map((resolution) => {
+    const dependency = resolution.dependency;
+    const candidates = environmentProviders(dependency).map((provider) => describeEnvironmentSolution(provider));
+    const owner = resolution.owner
+      ? `Declared owner: ${resolution.owner}${isSourceContainer(solutionNameOf(resolution.owner)) ? ' (source layer, not an installation package)' : ''}`
+      : '';
+    const source = candidates.length ? `Source candidates: ${candidates.join('; ')}${dependency.environmentSolutions?.status === 'partial' ? ' (search incomplete)' : ''}`
+      : `Source search: ${describeDependencyLocations(dependency)}`;
+    return [resolution.consumer, describeRequired(dependency).slice(dependency.requiredType.length + 2),
+      dependency.requiredType, [owner, source].filter(Boolean).join('; ')];
+  });
+}
 
 export interface InstallationGuideOptions {
   includeDiagrams?: boolean;
@@ -23,6 +42,7 @@ export function renderInstallationMarkdown(plan: InstallationAnalysis, options: 
     templateRows, notes, circularRows, selectedDependencyRows, blockingSelectedCount, resolvedRows,
     includedRows, platformRows, searchRows, locationRows, count, searchCount, stepOf, stepLabel,
   } = plan;
+  const missingComponents = missingComponentRows(analysis.resolutions);
   const name = (solution: ParsedSolution) => solution.metadata.uniqueName;
   const intro = [heading(1, 'Solution Installation Guide'), '',
     'This guide analyses selected solution ZIPs and collected Dataverse solution metadata. Each declared import prerequisite is checked against its declaring solution, other selected solutions, the standard Dataverse platform and Microsoft-supplied solutions. In connected mode, Found in searches all visible source-environment solutions, including unselected managed and unmanaged solutions, by required component ID and type and by available parent-table inclusion behaviour. Only selected solutions have their prerequisites checked. This is not a target-environment check and does not automatically add found solutions to the installation order.', ''];
@@ -58,6 +78,9 @@ export function renderInstallationMarkdown(plan: InstallationAnalysis, options: 
     ...(circularRows.length ? [heading(2, 'Circular Dependencies'), '',
       'These selected-solution edges form dependency cycles; no sequential import order can satisfy them. Rows identify components where supplied; declared solution-level prerequisites have no component identity. Move shared tables/columns into an earlier base solution, split dependent customisations into a later solution, or remove the cyclic references, then regenerate. Solutions that only depend on a cycle are shown separately as waiting for a blocked prerequisite.', '',
       ...table(['Solution', 'Depends On', 'Dependent Component', 'Required Component', 'Schema / Logical Name', 'Component ID', 'Evidence'], circularRows), ''] : []),
+    ...(missingComponents.length ? [heading(2, 'Components to Add'), '',
+      'The following components are missing from the selected solutions. Add each component to an appropriate solution and export it, or install a compatible prerequisite solution first. Declared owners and source candidates are leads to verify, not proof of package contents or target availability.', '',
+      ...table(missingComponentHeaders, missingComponents), ''] : []),
     heading(2, 'Missing Dependencies and Import Blockers'), '',
     ...(missingRows.length ? [
       'These entries block a safe installation order and require action before importing the affected solution. Missing components may need to be included in a selected ZIP or installed in the target environment.', '',
@@ -153,7 +176,11 @@ export function generateDependencyReportMarkdown(
     ...(resolutions.length ? [
       `${resolutions.length} declared prerequisites: ${of('missing').length} missing, ${of('environment').length} target environment prerequisites, ${of('platform').length} standard platform components, ${of('selected').length} provided by selected solutions, ${of('included').length} included in the same solution.`, '',
       heading(headingLevel + 1, 'Missing Dependencies'), '',
-      ...(of('missing').length ? table(headers, rows('missing'))
+      ...(of('missing').length ? [
+        'Add these components to an appropriate solution and export it, or install a compatible prerequisite solution first. Declared owners and source candidates must be verified; source membership does not prove package contents or target availability.', '',
+        ...table(missingComponentHeaders, missingComponentRows(resolutions)), '',
+        ...table(headers, rows('missing')),
+      ]
         : ['No missing dependencies. Every declared prerequisite is included, provided by a selected solution, or a standard/environment component.']), '',
       ...section('environment', 'Target Environment Prerequisites', 'Not missing from the selection, but must exist in the target environment.'),
       ...section('selected', 'Provided by Selected Solutions'),

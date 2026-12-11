@@ -103,9 +103,15 @@ export async function packageExcelWorkbook(workbook: XLSX.WorkBook, data: ArrayB
   const styles = (await requiredXml(zip, 'xl/styles.xml'))
     .replace(/\brgb="([A-Fa-f0-9]{6})"/g, 'rgb="FF$1"')
     .replace(/<font>([\s\S]*?)<\/font>/g, (_, content: string) => {
-      const children = content.match(/<[^>]+\/>/g) ?? [];
-      if (content.replace(/<[^>]+\/>/g, '').trim()) {
-        throw new Error('Excel export encountered an unsupported font definition.');
+      const children: string[] = [];
+      const child = /\s*(<([A-Za-z][\w.-]*)(?:\s+[^<>]*?)?\s*\/>)/gy;
+      let position = 0;
+      while (position < content.length && content.slice(position).trim()) {
+        child.lastIndex = position;
+        const match = child.exec(content);
+        if (!match) throw new Error('Excel export encountered an unsupported font definition.');
+        children.push(match[1]);
+        position = child.lastIndex;
       }
       children.sort((left, right) => fontOrder.indexOf(left.match(/^<(\w+)/)![1])
         - fontOrder.indexOf(right.match(/^<(\w+)/)![1]));
