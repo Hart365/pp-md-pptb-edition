@@ -1,6 +1,6 @@
 /**
  * @file App.tsx
- * @description Root application component for PP-MD.
+ * @description Root application component for the All-in-One Solution Documentation Generator.
  *
  * Application flow:
  *  1. User lands on the drop zone (welcome screen).
@@ -259,7 +259,7 @@ export default function App() {
   const [includeDefaultColumns, setIncludeDefaultColumns] = useState<boolean>(true);
   /** Optional documentation sections selected for output. */
   const [documentationScope, setDocumentationScope] = useState<DocumentationScope>(DEFAULT_DOCUMENTATION_SCOPE);
-  /** Table, role, and diagram options matching standalone PP-MD. */
+  /** Table, role, and diagram options for standalone documentation generation. */
   const [documentationSettings, setDocumentationSettings] = useState<DocumentationSettings>(DEFAULT_DOCUMENTATION_SETTINGS);
   /** Document context for MD header details */
   const [documentContext, setDocumentContext] = useState<DocumentContext>(EMPTY_DOCUMENT_CONTEXT);
@@ -1298,7 +1298,7 @@ export default function App() {
         }
 
         const documents: Array<{ name: string; title: string; markdown: string }> = [
-          { name: baseName, title: title || 'PP-MD Documentation', markdown: result.markdown },
+          { name: baseName, title: title || 'All-in-One Solution Documentation Generator', markdown: result.markdown },
         ];
         if (result.diagramsMarkdown) {
           documents.push({ name: uniqueName(`${safeName}-diagrams`), title: `${title} - Diagrams`, markdown: result.diagramsMarkdown });
@@ -1483,7 +1483,7 @@ export default function App() {
             <div className={styles.brand}>
               <img src={appIcon} className={styles.brandIcon} alt="" aria-hidden="true" />
               <div className={styles.brandCopy}>
-                <h1 className={styles.brandName}>PP-MD <span className={styles.brandVersion}>v{displayVersion}</span></h1>
+                <h1 className={styles.brandName}>All-in-One Solution Documentation Generator <span className={styles.brandVersion}>v{displayVersion}</span></h1>
                 <span className={styles.brandTagline}>Power Platform Documentation Generator</span>
               </div>
             </div>
@@ -1697,8 +1697,8 @@ export default function App() {
                   </div>
 
                   <section className={styles.modeBranding} aria-label="Product details and links">
-                    <img src={appIcon} className={styles.modeBrandIcon} alt="PP-MD logo" />
-                    <p className={styles.modeBrandTitle}>PP-MD</p>
+                    <img src={appIcon} className={styles.modeBrandIcon} alt="All-in-One Solution Documentation Generator logo" />
+                    <p className={styles.modeBrandTitle}>All-in-One Solution Documentation Generator</p>
                     <p className={styles.modeBrandByline}>by Mike Hartley / Hart of the Midlands</p>
                     <div className={styles.modeBrandLinks}>
                       <a
@@ -1733,8 +1733,8 @@ export default function App() {
                   </h2>
                   <p className={styles.welcomeSubtitle}>
                     {launchMode === 'local'
-                      ? 'Drop one or more Power Platform solution ZIP archives below. PP-MD will parse every component and produce comprehensive Markdown documentation — including architecture and ERD Mermaid diagrams.'
-                      : 'Choose a solution from the active environment. PP-MD reads metadata through Power Platform ToolBox and generates Markdown documentation without exporting or uploading the solution.'}
+                      ? 'Drop one or more Power Platform solution ZIP archives below. All-in-One Solution Documentation Generator will parse every component and produce comprehensive Markdown documentation — including architecture and ERD Mermaid diagrams.'
+                      : 'Choose a solution from the active environment. All-in-One Solution Documentation Generator reads metadata through Power Platform ToolBox and generates Markdown documentation without exporting or uploading the solution.'}
                   </p>
 
                   <section className={styles.contextPanel} aria-labelledby="context-heading">
@@ -2319,7 +2319,7 @@ export default function App() {
       {/* ── Footer ────────────────────────────────────────────────────── */}
       <footer className={styles.footer} role="contentinfo">
         <div className={styles.footerLeft}>
-          <span>PP-MD: Power Platform Documentation Generator.</span>
+          <span>All-in-One Solution Documentation Generator.</span>
           <span className={styles.footerVersion}>Version {displayVersion}</span>
           <a
             href={GITHUB_REPO_URL}
@@ -2336,7 +2336,7 @@ export default function App() {
         <div className={styles.footerRight}>
           <span>
             {launchMode === 'dataverse'
-              ? 'PP-MD reads solution metadata from the active Dataverse environment through Power Platform ToolBox. No information is uploaded to the environment and only solution data is retrieved in read-only mode.'
+              ? 'All-in-One Solution Documentation Generator reads solution metadata from the active Dataverse environment through Power Platform ToolBox. No information is uploaded to the environment and only solution data is retrieved in read-only mode.'
               : 'All documentation generation and analysis happens on your machine. No solution data is uploaded, stored or shared outside your PC.'}
           </span>
         </div>

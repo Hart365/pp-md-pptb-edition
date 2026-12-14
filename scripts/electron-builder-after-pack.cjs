@@ -37,8 +37,8 @@ module.exports = async function afterPack(context) {
     'product-version': version,
     'version-string': {
       CompanyName: 'Hart of the Midlands',
-      FileDescription: 'Power Platform solution documentation generator for Windows desktop.',
-      ProductName: 'PP-MD',
+      FileDescription: 'All-in-One Solution Documentation Generator for Windows desktop.',
+      ProductName: 'All-in-One Solution Documentation Generator',
       LegalCopyright: 'Copyright (c) Mike Hartley, Hart of the Midlands',
       OriginalFilename: appExeName,
       InternalName: context.packager.appInfo.productFilename,

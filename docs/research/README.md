@@ -1,6 +1,6 @@
 # Research Knowledge Base
 
-Source-of-truth research for building PP-MD as a Power Platform ToolBox tool. Verified 2026-09-03.
+Source-of-truth research for building the All-in-One Solution Documentation Generator as a Power Platform ToolBox tool. Verified 2026-09-03.
 
 | File | Purpose |
 | --- | --- |

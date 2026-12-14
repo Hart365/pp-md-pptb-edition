@@ -1,7 +1,7 @@
 {
   "name": "@hart365/pp-md-pptb-edition",
-  "version": "1.3.0",
-  "displayName": "PP-MD Solution Documentation Generator",
+  "version": "1.3.2",
+  "displayName": "All-in-One Solution Documentation Generator",
   "description": "Generate Power Platform documentation from either Solution ZIP files or direct Dataverse connection",
   "author": "Mike Hartley",
   "contributors": [

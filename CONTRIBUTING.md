@@ -1,8 +1,8 @@
 # Contributing
 
-Thanks for helping improve PP-MD.
+Thanks for helping improve the All-in-One Solution Documentation Generator.
 
-You don't need to know the whole codebase to make a useful contribution. A clear bug report, an Accessibility barrier you've experienced, or a better explanation in the docs all help. Please read the [Code of Conduct](CODE_OF_CONDUCT.md); there's room here for different experiences and levels of knowledge.
+You don't need to know the whole codebase to make a useful contribution. A clear bug report, an Accessibility barrier you've experienced, or a better explanation in the docs all help. Please read the [Code of Conduct](https://github.com/Hart365/pp-md-pptb-edition/blob/main/CODE_OF_CONDUCT.md); there's room here for different experiences and levels of knowledge.
 
 ## Before making a change
 
@@ -14,7 +14,7 @@ You don't need to know the whole codebase to make a useful contribution. A clear
 
 Use the [Issue chooser](https://github.com/Hart365/pp-md-pptb-edition/issues/new/choose) for a bug report, a feature or improvement idea, or an Accessibility barrier. Tell me what you were trying to do and what would make it work better. You don't need to arrive with a fix.
 
-For access barriers, see the [Accessibility statement](ACCESSIBILITY.MD) for reporting guidance, known limitations, and an alternative contact route. Don't post suspected security vulnerabilities publicly; follow the [Security policy](SECURITY.md).
+For access barriers, see the [Accessibility statement](https://github.com/Hart365/pp-md-pptb-edition/blob/main/ACCESSIBILITY.MD) for reporting guidance, known limitations, and an alternative contact route. Don't post suspected security vulnerabilities publicly; follow the [Security policy](https://github.com/Hart365/pp-md-pptb-edition/blob/main/SECURITY.md).
 
 ## Development setup
 
@@ -56,4 +56,4 @@ Run `npm.cmd run test:contrast` when changing colours or theme tokens, alongside
 - Explain the user-visible change and any important limitations.
 - List the validation commands run and the checks that still require a PPTB host.
 - Keep unrelated files and generated build/export artefacts out of the change.
-- Update the [README](README.md), [changelog](CHANGELOG.md), or relevant [design documentation](docs/high-level-design.md) when behaviour or user guidance changes.
+- Update the [README](https://github.com/Hart365/pp-md-pptb-edition/blob/main/README.md), [changelog](https://github.com/Hart365/pp-md-pptb-edition/blob/main/CHANGELOG.md), or relevant [design documentation](https://github.com/Hart365/pp-md-pptb-edition/blob/main/docs/high-level-design.md) when behaviour or user guidance changes.

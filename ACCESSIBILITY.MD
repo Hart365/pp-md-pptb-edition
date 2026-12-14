@@ -2,7 +2,7 @@
 
 ## People first, not a tick in a box
 
-Accessibility matters to me. PP-MD should help people document their Power Platform solutions, not put another barrier in their way.
+Accessibility matters to me. The All-in-One Solution Documentation Generator should help people document their Power Platform solutions, not put another barrier in their way.
 
 That means thinking about how people actually use the tool. A mouse isn't everyone's starting point. Neither is being able to see a diagram, distinguish a colour, or work through a busy screen without difficulty. Accessibility belongs in what I deliver, not on a list of things to consider afterwards.
 
@@ -10,7 +10,7 @@ I'm still learning, and there will be things I've missed. If something gets in y
 
 ## What I'm working towards
 
-The target for PP-MD's interface is [WCAG 2.2 Level AA](https://www.w3.org/TR/WCAG22/). In practical terms, that means:
+The target for the All-in-One Solution Documentation Generator's interface is [WCAG 2.2 Level AA](https://www.w3.org/TR/WCAG22/). In practical terms, that means:
 
 - Being able to complete tasks with a keyboard, with a visible and sensible focus order.
 - Giving controls clear names, and making progress, errors, and changes understandable to screen-reader users.
@@ -48,18 +48,18 @@ These checks do not establish WCAG conformance for a workbook. Before distributi
 
 ### Power Platform ToolBox and assistive technology
 
-PP-MD runs inside Power Platform ToolBox (PPTB). Host navigation, connection screens, and file dialogs are also part of your experience, even where this project doesn't control them.
+The All-in-One Solution Documentation Generator runs inside Power Platform ToolBox (PPTB). Host navigation, connection screens, and file dialogs are also part of your experience, even where this project doesn't control them.
 
 End-to-end screen-reader behaviour, Windows forced colours, zoom and reflow, and keyboard focus across the host/tool boundary still need validation in the target host. The repository's automated tests don't cover those combinations. There isn't a verified browser, host, and assistive-technology support matrix to publish yet.
 
-If you're unsure whether a barrier belongs to PP-MD or the host, report it here anyway. I can help work out where it needs to go.
+If you're unsure whether a barrier belongs to the All-in-One Solution Documentation Generator or the host, report it here anyway. I can help work out where it needs to go.
 
 ## Found a barrier? Please raise an Issue
 
 1. Open [a new Accessibility barrier report](https://github.com/Hart365/pp-md-pptb-edition/issues/new?template=accessibility.yml). You'll need to sign in to GitHub.
 2. Give it a short title describing the problem, such as "Keyboard focus disappears after closing export options".
 3. Tell me what you were trying to do, what happened, and what you needed to happen instead.
-4. If you can, add the PP-MD version, PPTB version (or browser for local use), operating system, and any relevant assistive technology or settings.
+4. If you can, add the All-in-One Solution Documentation Generator version, PPTB version (or browser for local use), operating system, and any relevant assistive technology or settings.
 5. Submit the Issue. You can return to it later to add information or answer follow-up questions.
 
 Steps to reproduce, the impact on your task, and any workaround are helpful. Screenshots, recordings, and technical details are welcome **if they help and you're comfortable sharing them**, but they aren't required. A plain-language description is enough to start. You don't need a WCAG reference, a diagnosis, or an explanation of your disability.
@@ -76,4 +76,4 @@ I'll review reports, ask for clarification where needed, and use the Issue to re
 
 This is a community project, so I can't promise a response or fix within a set time. I can commit to taking barriers seriously, being honest about limitations, and learning from the people experiencing them. A report doesn't need to arrive with a solution attached.
 
-Contributors can find practical checks in the [contributing guide](CONTRIBUTING.md#accessibility-checks). Thanks for helping make this better.
+Contributors can find practical checks in the [contributing guide](https://github.com/Hart365/pp-md-pptb-edition/blob/main/CONTRIBUTING.md#accessibility-checks). Thanks for helping make this better.

@@ -1,8 +1,8 @@
-# PP-MD High-Level Design
+# All-in-One Solution Documentation Generator High-Level Design
 
 ## Overview
 
-PP-MD is a client-side React and TypeScript tool for generating documentation about Microsoft Power Platform solutions. It supports two input modes:
+The All-in-One Solution Documentation Generator is a client-side React and TypeScript tool for generating documentation about Microsoft Power Platform solutions. It supports two input modes:
 
 - **Local Solutions:** the user selects exported solution ZIP files, which the tool parses in its runtime.
 - **Dataverse Connected:** the tool reads selected solution metadata through the active Power Platform ToolBox (PPTB) connection.

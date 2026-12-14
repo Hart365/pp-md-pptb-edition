@@ -1,7 +1,7 @@
 /*
  * global.css
  * ============================================================================
- * All visual design tokens (CSS custom properties) for the PP-MD application.
+ * All visual design tokens (CSS custom properties) for the application.
  * Tokens are defined under [data-theme="light"] and [data-theme="dark"] so
  * that a single attribute swap on <html> switches the entire colour scheme.
  *
@@ -75,19 +75,19 @@
   --color-surface:         #ffffff;   /* cards, panels */
   --color-surface-alt:     #f0f2f5;   /* alternate row tint, sidebar */
   --color-surface-hover:   #e8eaf0;   /* hover state for list items */
-  --color-border:          #8791a6;   /* borders (≥ 3:1 on surfaces) */
+  --color-border:          #7a8497;   /* borders (≥ 3:1 on interactive surfaces) */
   --color-border-focus:    #2563eb;   /* focus ring (≥ 4.5:1 on all bgs) */
 
   /* Text colours */
   --color-text-primary:    #1a1a2e;   /* body copy: 14.9:1 on bg */
   --color-text-secondary:  #4a4a6a;   /* secondary / caption: 7.2:1 on bg */
-  --color-text-muted:      #6b7280;   /* placeholder / muted: 4.6:1 on bg */
+  --color-text-muted:      #5f6775;   /* muted text: ≥ 4.5:1 on interactive surfaces */
   --color-text-inverse:    #ffffff;   /* text on accent background */
   --color-text-code:       #be185d;   /* inline code: 4.7:1 on surface */
 
   /* Accent / interactive */
-  --color-accent:          #2563eb;   /* primary button / link */
-  --color-accent-hover:    #1d4ed8;   /* hover darken */
+  --color-accent:          #1d4ed8;   /* primary button / link */
+  --color-accent-hover:    #1e40af;   /* hover darken */
   --color-accent-subtle:   #dbeafe;   /* light accent bg for chips/badges */
 
   /* Semantic status */
@@ -101,8 +101,8 @@
   --color-info-bg:         #dbeafe;
 
   /* Scrollbar */
-  --color-scrollbar:       #c1c4ce;
-  --color-scrollbar-hover: #9396a3;
+  --color-scrollbar:       #717b8d;
+  --color-scrollbar-hover: #586275;
 
   /* Progress bar */
   --color-progress-track:  #e2e4ea;
@@ -110,7 +110,7 @@
 
   /* Code blocks */
   --color-code-bg:         #f4f4f8;
-  --color-code-border:     #d0d3db;
+  --color-code-border:     #7d879b;
 
   /* Drop zone */
   --color-dropzone-bg:     #f0f4ff;
@@ -153,8 +153,8 @@
   --color-text-code:       #f472b6;   /* 5.0:1 on surface */
 
   /* Accent / interactive */
-  --color-accent:          #60a5fa;
-  --color-accent-hover:    #93c5fd;
+  --color-accent:          #7db5ff;
+  --color-accent-hover:    #a3ceff;
   --color-accent-subtle:   #1e3a5f;
 
   /* Semantic status */
@@ -168,8 +168,8 @@
   --color-info-bg:         #1e3a5f;
 
   /* Scrollbar */
-  --color-scrollbar:       #4a4a68;
-  --color-scrollbar-hover: #6060a0;
+  --color-scrollbar:       #7e88a8;
+  --color-scrollbar-hover: #9da7c8;
 
   /* Progress bar */
   --color-progress-track:  #313152;
@@ -177,7 +177,7 @@
 
   /* Code blocks */
   --color-code-bg:         #252538;
-  --color-code-border:     #4a4a68;
+  --color-code-border:     #7e88a8;
 
   /* Drop zone */
   --color-dropzone-bg:     #252540;

@@ -1,4 +1,4 @@
-# PP-MD Low-Level Design
+# All-in-One Solution Documentation Generator Low-Level Design
 
 ## Purpose
 This document details module internals, key functions, data contracts, and implementation-level behaviour.
@@ -229,7 +229,7 @@ Design intent:
 - The build avoids depending on separately loaded dynamic-import chunks in PPTB; validate the emitted distribution in the target host. The resulting single bundle is large (Vite reports a chunk-size warning); this is accepted for host compatibility and bundle splitting is recorded as not required.
 - The Markdown viewer supports browser-native full-text highlights and local Markdown import without Electron APIs.
 - The documentation option panels use native disclosure controls; the generation action is sticky within the options workflow.
-- Public PP-MD SVG and PNG assets are copied to the distribution, including the manifest icon under `dist/icons/`.
+- Public application SVG and PNG assets are copied to the distribution, including the manifest icon under `dist/icons/`.
 
 ## Build and Packaging Internals
 - `npm run build` runs `tsc`, `vite build`, and `scripts/normalize-dist-assets.mjs`.

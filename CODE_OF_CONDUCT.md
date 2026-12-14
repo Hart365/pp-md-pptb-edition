@@ -2,7 +2,7 @@
 
 ## Make room for people
 
-I want PP-MD to be a place where people feel comfortable asking questions, sharing ideas, and admitting they don't know something yet. Whether this is your first Issue or your fiftieth Pull Request, you're welcome here.
+I want the All-in-One Solution Documentation Generator community to be a place where people feel comfortable asking questions, sharing ideas, and admitting they don't know something yet. Whether this is your first Issue or your fiftieth Pull Request, you're welcome here.
 
 Different experiences make this project better. Treat people with respect regardless of disability, age, race, ethnicity, nationality, religion, sex, gender identity or expression, sexual orientation, appearance, or level of experience.
 

@@ -275,7 +275,7 @@ export function MarkdownViewer({ markdown, title, onExport, onExportHtml, onExpo
 
   const handleExportHtml = useCallback(() => {
     if (!onExportHtml || !contentRef.current) return;
-    return onExportHtml(buildStandaloneHtmlDocument(title || 'PP-MD Documentation', contentRef.current.innerHTML));
+    return onExportHtml(buildStandaloneHtmlDocument(title || 'All-in-One Solution Documentation Generator', contentRef.current.innerHTML));
   }, [onExportHtml, title]);
 
   const runExport = useCallback((action: (() => void | Promise<void>) | undefined, kind: 'markdown' | 'html' | 'pdf' | 'excel') => {
@@ -324,7 +324,7 @@ export function MarkdownViewer({ markdown, title, onExport, onExportHtml, onExpo
       return;
     }
     const element = contentRef.current;
-    const renderTitle = title || 'PP-MD Documentation';
+    const renderTitle = title || 'All-in-One Solution Documentation Generator';
     queueMicrotask(() => {
       setPendingPdfExport(false);
       runExport(async () => {

@@ -1,8 +1,8 @@
-# PP-MD Codebase Guide
+# All-in-One Solution Documentation Generator Codebase Guide
 
 ## Purpose
 
-PP-MD is a React and TypeScript application that generates Power Platform solution documentation from either exported Solution ZIP files or a read-only Dataverse connection supplied by Power Platform ToolBox (PPTB).
+The All-in-One Solution Documentation Generator is a React and TypeScript application that generates Power Platform solution documentation from either exported Solution ZIP files or a read-only Dataverse connection supplied by Power Platform ToolBox (PPTB).
 
 The application has four deliberate boundaries:
 

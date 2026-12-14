@@ -530,7 +530,7 @@ async function drawTable(ctx: Ctx, node: Table) {
   ctx.y += 8;
 }
 
-/** Renders PP-MD's own hand-written `<table>` blocks (e.g. the document context/metadata table), which remark parses as a raw HTML block rather than a GFM table. */
+/** Renders the tool's hand-written `<table>` blocks (e.g. the document context/metadata table), which remark parses as a raw HTML block rather than a GFM table. */
 function drawHtmlTableBlock(ctx: Ctx, html: string) {
   const rowMatches = [...html.matchAll(/<tr>([\s\S]*?)<\/tr>/gi)];
   const rows = rowMatches
@@ -660,7 +660,7 @@ export async function createRenderedDocumentationPdf(
     diagramIndex: 0,
   };
 
-  drawTitlePage(ctx, title || 'PP-MD Documentation');
+  drawTitlePage(ctx, title || 'All-in-One Solution Documentation Generator');
   pdf.addPage();
   ctx.y = marginTop;
 
@@ -671,7 +671,7 @@ export async function createRenderedDocumentationPdf(
     if (blockCount % 15 === 0) await yieldToBrowser();
   }
 
-  addPageNumbers(pdf, title || 'PP-MD Documentation');
+  addPageNumbers(pdf, title || 'All-in-One Solution Documentation Generator');
 
   return pdf.output('blob');
 }

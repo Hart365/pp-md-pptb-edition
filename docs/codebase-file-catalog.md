@@ -1,4 +1,4 @@
-# PP-MD File Catalogue
+# All-in-One Solution Documentation Generator File Catalogue
 
 ## Purpose and Scope
 

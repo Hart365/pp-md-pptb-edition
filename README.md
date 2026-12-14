@@ -1,8 +1,8 @@
-# PP-MD
+# All-in-One Solution Documentation Generator
 
- ![The PP-MD welcome page showing the buttons to do either Local or Dataverse Connected document generation](docs/PP-MD-PPTB-Edition-HomePage.png)
+ ![The All-in-One Solution Documentation Generator welcome page showing the buttons to do either Local or Dataverse Connected document generation](https://github.com/Hart365/pp-md-pptb-edition/blob/main/docs/PP-MD-PPTB-Edition-HomePage.png)
 
-PP-MD generates structured Markdown documentation for Microsoft Power Platform solutions in two modes:
+The All-in-One Solution Documentation Generator generates structured Markdown documentation for Microsoft Power Platform solutions in two modes:
 
 - Local Solutions mode (upload one or more solution ZIP files)
 - Dataverse Connected mode (read solution metadata directly from the active Power Platform ToolBox environment)
@@ -13,12 +13,15 @@ Designed with Accessibility in mind and targeting WCAG 2.2 AA as far as possible
 
 ## How it differs from other tools in the Power Platform Toolbox marketplace
 
-- Operates on both Local Zip files and Dataverse Connected solutions
+The All-in-One Solution Document Generator powered by PP-MD is a comprehensive documentation tool designed to deliver everything in one place. There are other tools in the marketplace that offer documentation generation capabilities. Tools such as Power Platform Solution Blueprint Generator and Solution XRay provide a mix of options and I recommend checking them out. Where All-in-One Solution Document Generator stands out is that it includes all of the below features and options in one comprehensive toolset.
+
+- Operates on both Local Zip files and Dataverse Connected solutions (Read-Only)
 - Process Multiple solutions simultaneously and map them individually and/or as one single combined view
 - Export documentation to multiple formats for use in GitHub, ADO, Jira or as a basis for project design documentation
-- Calculates dependencies including circular references
-- Identifies missing items and lists where they can be located (Dataverse Connected mode only)
 - Produces Mermaid diagrams for ERDs, Processes, Relationships, Dependencies etc.
+- Option to Export Diagrams in separate files to ensure Markdown files render quickly
+- Calculates dependencies including circular references
+- Identifies missing solution components and documents where they can be located (Dataverse Connected mode only)
 - Apply consistent Document Headers to documentation including Project, Contract, Sprint ID, Date, Client etc. Save configurations for reuse.
 - Finetune documented items such as table metadata with filtering, item selection, and more.
 
@@ -27,7 +30,7 @@ Designed with Accessibility in mind and targeting WCAG 2.2 AA as far as possible
 - Create detailed documentation for Power Platform Solutions with a few clicks.
 - Documentation natively designed in Markdown for easy use within Github, ADO, Jira etc.
 - Automated diagram creation in Mermaid format - ERDs, Process Maps, and more.
-- Export one or all documents as Markdown, Word, Excel, PDF.
+- Export one or all documents as Markdown, Excel, PDF.
 - Create separate diagram documentation or include within the main documents.
 - Documentation includes all core Dataverse and Power Platform components and capabilities.
 - Map out security roles and permissions in a familiar visible view.
@@ -105,9 +108,9 @@ This README is aligned to metadata in package.json used by Power Platform ToolBo
 | Manifest Field | Value |
 | --- | --- |
 | name | @hart365/pp-md-pptb-edition |
-| displayName | PP-MD Solution Documentation Generator |
-| version | 1.3.0 |
-| description | Generate Power Platform documentation from either Solution ZIP files or direct Dataverse connection |
+| displayName | All-in-One Solution Documentation Generator |
+| version | 1.3.2 |
+| description | Generate Power Platform Solution documentation and diagrams from either Solution ZIP files or direct Dataverse connection |
 | icon | icons/pp-md.svg |
 | configurations.repository | https://github.com/Hart365/pp-md-pptb-edition |
 | configurations.readmeUrl | https://raw.githubusercontent.com/Hart365/pp-md-pptb-edition/refs/heads/main/README.md |
@@ -175,7 +178,7 @@ Diagrams retain their selected Mermaid theme's background in the viewer, standal
 
 During generation and batch exports, a red **Cancel** button aligns with the header action groups and remains available when the narrow-screen toolbar menu is closed. Its text, border, and focus colours are contrast-checked in both themes.
 
-The **Create Consolidated Document (2+ solutions)** option is on by default. When two or more solutions are selected, PP-MD creates one consolidated document that collates every selected solution. It appears in its own **Consolidated** section at the top of the sidebar, alongside the individual solution documents. Clear the option to create only the individual documents.
+The **Create Consolidated Document (2+ solutions)** option is on by default. When two or more solutions are selected, the All-in-One Solution Documentation Generator creates one consolidated document that collates every selected solution. It appears in its own **Consolidated** section at the top of the sidebar, alongside the individual solution documents. Clear the option to create only the individual documents.
 
 ### Import dependency reports
 
@@ -263,7 +266,7 @@ PPTB Dataverse connection ----> solutionService.ts --/        |
 											MarkdownViewer + export adapters
 ```
 
-For implementation details, see the [codebase guide](docs/codebase-guide.md) and [high-level design](docs/high-level-design.md). This README is the user-facing guide to the current released feature set.
+For implementation details, see the [codebase guide](https://github.com/Hart365/pp-md-pptb-edition/blob/main/docs/codebase-guide.md) and [high-level design](https://github.com/Hart365/pp-md-pptb-edition/blob/main/docs/high-level-design.md). This README is the user-facing guide to the current released feature set.
 
 ## Development
 
@@ -299,7 +302,7 @@ Commands:
 
 All libraries are bundled into `dist` at build time, so the published package declares no runtime `dependencies`; installing it from npm does not download any additional packages.
 
-PP-MD does not make GitHub release-check requests. The published package needs no external GitHub connection for documentation generation.
+The All-in-One Solution Documentation Generator does not make GitHub release-check requests. The published package needs no external GitHub connection for documentation generation.
 
 ## Security And Privacy
 
@@ -320,16 +323,16 @@ PP-MD does not make GitHub release-check requests. The published package needs n
 
 ## Project Documentation
 
-- [High-level design](docs/high-level-design.md)
-- [Low-level design](docs/low-level-design.md)
-- [Codebase guide](docs/codebase-guide.md)
-- [File catalogue](docs/codebase-file-catalog.md)
-- [PPTB platform reference](docs/research/pptb-platform-reference.md)
-- [Changelog](CHANGELOG.md)
-- [Contributing](CONTRIBUTING.md)
-- [Accessibility commitment, limitations, and reporting barriers](ACCESSIBILITY.MD)
-- [Code of Conduct](CODE_OF_CONDUCT.md)
-- [Security policy](SECURITY.md)
+- [High-level design](https://github.com/Hart365/pp-md-pptb-edition/blob/main/docs/high-level-design.md)
+- [Low-level design](https://github.com/Hart365/pp-md-pptb-edition/blob/main/docs/low-level-design.md)
+- [Codebase guide](https://github.com/Hart365/pp-md-pptb-edition/blob/main/docs/codebase-guide.md)
+- [File catalogue](https://github.com/Hart365/pp-md-pptb-edition/blob/main/docs/codebase-file-catalog.md)
+- [PPTB platform reference](https://github.com/Hart365/pp-md-pptb-edition/blob/main/docs/research/pptb-platform-reference.md)
+- [Changelog](https://github.com/Hart365/pp-md-pptb-edition/blob/main/CHANGELOG.md)
+- [Contributing](https://github.com/Hart365/pp-md-pptb-edition/blob/main/CONTRIBUTING.md)
+- [Accessibility commitment, limitations, and reporting barriers](https://github.com/Hart365/pp-md-pptb-edition/blob/main/ACCESSIBILITY.MD)
+- [Code of Conduct](https://github.com/Hart365/pp-md-pptb-edition/blob/main/CODE_OF_CONDUCT.md)
+- [Security policy](https://github.com/Hart365/pp-md-pptb-edition/blob/main/SECURITY.md)
 
 ## Support
 
@@ -337,7 +340,7 @@ PP-MD does not make GitHub release-check requests. The published package needs n
 - Issues: https://github.com/Hart365/pp-md-pptb-edition/issues
 - Website: https://github.com/Hart365/pp-md-pptb-edition
 
-Found something getting in your way? [Report an Accessibility barrier](https://github.com/Hart365/pp-md-pptb-edition/issues/new?template=accessibility.yml). You don't need technical terminology or a proposed fix. The [Accessibility statement](ACCESSIBILITY.MD) also explains the current limitations and how to contact me if GitHub isn't usable for you.
+Found something getting in your way? [Report an Accessibility barrier](https://github.com/Hart365/pp-md-pptb-edition/issues/new?template=accessibility.yml). You don't need technical terminology or a proposed fix. The [Accessibility statement](https://github.com/Hart365/pp-md-pptb-edition/blob/main/ACCESSIBILITY.MD) also explains the current limitations and how to contact me if GitHub isn't usable for you.
 
 ## AI Assistance
 

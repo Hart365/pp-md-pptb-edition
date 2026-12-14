@@ -675,7 +675,7 @@ function workbookBlob(workbook: XLSX.WorkBook, contentsSheet?: string): Promise<
         offset = end;
       }
       cell.c = [...(cell.c ?? []), {
-        a: 'PP-MD',
+        a: 'All-in-One Solution Documentation Generator',
         t: `Text exceeds Excel's ${maxCellTextLength}-character cell limit. Full text is preserved in numbered parts on '${continuationName}', starting at row ${startRow}.`,
       }];
       cell.l ??= { Target: internalLink(continuationName, `A${startRow}`), Tooltip: 'Read the full text in numbered parts' };

@@ -56,7 +56,7 @@ export function slugifyHeading(children: ReactNode): string {
 /**
  * Wraps already-rendered, sanitized documentation markup in a standalone,
  * self-contained HTML document (embedded styles, no external requests) so it
- * can be opened directly in any browser outside of PP-MD.
+ * can be opened directly in any browser outside the tool.
  */
 export function buildStandaloneHtmlDocument(title: string, bodyHtml: string): string {
   return `<!doctype html>

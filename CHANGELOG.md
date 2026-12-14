@@ -2,6 +2,11 @@
 
 This file records release highlights. For complete details, use the repository history and release information.
 
+## 1.3.2 - 2026-12-14
+
+- Use the All-in-One Solution Documentation Generator name throughout the tool and package metadata while retaining the existing repository, npm and asset identifiers.
+- Improve light- and dark-theme colour contrast across muted text, hover states, links, scrollbars and code boundaries.
+
 ## 1.3.0 - 2026-12-11
 
 - Update vulnerable dependencies, including DOMPurify and the validator's tar dependency.

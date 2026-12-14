@@ -1,5 +1,5 @@
 /**
- * Vite configuration for PP-MD PPTB Tool (Power Platform Markdown Documentation Generator).
+ * Vite configuration for the All-in-One Solution Documentation Generator PPTB tool.
  * Uses the official Vite React plugin for JSX/TSX transform support.
  * This tool runs in the Power Platform ToolBox iframe environment.
  */
